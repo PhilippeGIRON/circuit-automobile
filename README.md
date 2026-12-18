@@ -33,7 +33,7 @@ L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue 
 
 | Page | Contenu |
 |---|---|
-| Architecture | schéma-bloc du pilote (cliquable), rôle de l'ingénieur, vocabulaire |
+| Architecture | schéma-bloc du pilote (cliquable), rôle de l'ingénieur |
 | Capteurs | portée, résolution, lissage ; ce que voient les capteurs (vrais bords et bords mesurés), courbure estimée |
 | Direction | asservissement du 2e ordre de la colonne (Kp, Kd, vitesse limite, filtre) ; réponse à un échelon, diagramme de Bode, ωn, ζ, dépassement ; visée |
 | Trajectoire | corde, ouverture, marge ; courbe de réglage et position latérale sur le tour |
@@ -43,6 +43,7 @@ L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue 
 | Tactique | règles « si… alors… » et leur état |
 | Perturbations | nombre de tours, graine, bruit, décalage, retard, pertes de mesure, adhérence (perte, variation, zone glissante), vent, rafales, masse, couple sur la colonne |
 | Essais | historique des courses terminées (réglages, résultats) pour comparer ; « Recharger » remet les réglages d'un essai |
+| Vocabulaire | les mots de l'automatique utilisés dans les pages |
 
 Les réglages se modifient sur chaque page (curseur ou saisie), les figures de laboratoire se recalculent aussitôt ; **Enregistrer / Annuler** (barre du haut) valent pour toutes les pages et l'enregistrement s'applique à la course en cours. Les perturbations sont tirées avec une graine : mêmes perturbations à chaque essai.
 

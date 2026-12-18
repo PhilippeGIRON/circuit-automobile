@@ -358,6 +358,7 @@ async function demarrer() {
   afficherPage(location.hash.slice(1));
   initialiserVR();
   window.__course = course;            // pour les essais depuis la console
+  window.__vue = vue;
   majFleches();
   vue.r.setAnimationLoop(boucle);      // boucle du navigateur, ou du casque pendant une séance VR
 }

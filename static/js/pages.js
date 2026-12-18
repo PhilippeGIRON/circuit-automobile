@@ -469,7 +469,30 @@ export const PAGES = [
     resume: "Chaque course terminée est conservée avec ses réglages et ses perturbations : régler, essayer, comparer.",
     html: () => '<div id="essais-contenu"></div>',
   },
+
+  // ---------------------------------------------------------------------------------------------------------- vocabulaire
+  {
+    id: "vocabulaire", titre: "Vocabulaire", court: "Vocabulaire", sections: [],
+    resume: "Les mots de l'automatique utilisés dans les pages d'étude.",
+    html: () => VOCABULAIRE,
+  },
 ];
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Vocabulaire
+// ----------------------------------------------------------------------------------------------------------------------------------
+const VOCABULAIRE = `
+<dl class="glossaire">
+  <dt>Consigne</dt><dd>Valeur que le système doit atteindre (angle de volant, vitesse).</dd>
+  <dt>Erreur</dt><dd>Écart entre la consigne et la mesure : c'est ce que le régulateur cherche à annuler.</dd>
+  <dt>Boucle fermée</dt><dd>La commande dépend de la mesure du résultat. Elle rejette les perturbations, au risque d'instabilité.</dd>
+  <dt>Dépassement, temps de réponse</dt><dd>Qualité d'une réponse à un échelon de consigne.</dd>
+  <dt>Erreur statique</dt><dd>Écart qui subsiste en régime établi ; l'action intégrale l'annule.</dd>
+  <dt>Saturation</dt><dd>Limite physique d'un actionneur (vitesse de braquage, accélérateur 0-1).</dd>
+  <dt>Retard</dt><dd>Délai entre mesure et action ; réduit la marge de stabilité.</dd>
+  <dt>Robustesse</dt><dd>Aptitude à bien fonctionner malgré les perturbations et les erreurs de modèle.</dd>
+</dl>
+`;
 
 // ----------------------------------------------------------------------------------------------------------------------------------
 // Schéma-bloc
@@ -478,7 +501,7 @@ const ARCHITECTURE = `
 <div class="deux-col arch">
 <div>
 <h3>Le pilote automatique, vu comme un système bouclé</h3>
-<svg class="schema" viewBox="0 0 940 480" role="img" aria-label="Schéma-bloc du pilote automatique">
+<svg class="schema" viewBox="0 0 990 480" role="img" aria-label="Schéma-bloc du pilote automatique">
   <defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
   <g class="liens">
     <path d="M120,185 H150"/><path d="M270,185 H300"/>
@@ -520,17 +543,6 @@ const ARCHITECTURE = `
   <li><b>Mettre à l'épreuve</b> : appliquer des perturbations (page « Perturbations ») et vérifier la robustesse.</li>
   <li><b>Comparer</b> : chaque course est conservée (page « Essais »).</li>
 </ol>
-<h3>Vocabulaire</h3>
-<dl class="glossaire">
-  <dt>Consigne</dt><dd>Valeur que le système doit atteindre (angle de volant, vitesse).</dd>
-  <dt>Erreur</dt><dd>Écart entre la consigne et la mesure : c'est ce que le régulateur cherche à annuler.</dd>
-  <dt>Boucle fermée</dt><dd>La commande dépend de la mesure du résultat. Elle rejette les perturbations, au risque d'instabilité.</dd>
-  <dt>Dépassement, temps de réponse</dt><dd>Qualité d'une réponse à un échelon de consigne.</dd>
-  <dt>Erreur statique</dt><dd>Écart qui subsiste en régime établi ; l'action intégrale l'annule.</dd>
-  <dt>Saturation</dt><dd>Limite physique d'un actionneur (vitesse de braquage, accélérateur 0-1).</dd>
-  <dt>Retard</dt><dd>Délai entre mesure et action ; réduit la marge de stabilité.</dd>
-  <dt>Robustesse</dt><dd>Aptitude à bien fonctionner malgré les perturbations et les erreurs de modèle.</dd>
-</dl>
 </div>
 </div>`;
 

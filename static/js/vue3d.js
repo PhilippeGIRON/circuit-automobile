@@ -310,8 +310,24 @@ export class Vue3D {
         col.set(c, k * 3);
       }
     }
+    // Trou dans le terrain devant chaque portail du tunnel : la mouture de 5 m ferait une rampe qui masque l'ouverture
+    // (le terrain passe du niveau de la route à celui du dessus du tunnel en une maille). Le couloir de la chaussée, de 7 m avant à 9 m
+    // après le portail, n'est pas dessiné ; on y voit l'intérieur du tunnel. De part et d'autre, les murs des portails retiennent le terrain.
+    const trous = [];
+    const tn = this.piste.tunnel;
+    if (tn) {
+      for (const [s0, dedans] of [[tn.debut, 1], [tn.fin, -1]]) {
+        const q = this.piste.point(s0);
+        trous.push({ x: q.x, y: q.y, fx: Math.sin(q.cap), fy: Math.cos(q.cap), demi: q.larg / 2 + 1.5, a0: dedans > 0 ? -7 : -9, a1: dedans > 0 ? 9 : 7 });
+      }
+    }
+    const dansTrou = (xn, yn) => trous.some((t) => {
+      const al = (xn - t.x) * t.fx + (yn - t.y) * t.fy, la = (xn - t.x) * t.fy - (yn - t.y) * t.fx;
+      return al >= t.a0 && al <= t.a1 && Math.abs(la) <= t.demi;
+    });
     const idx = [];
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      if (trous.length && dansTrou(x0 + (i + 1) * pas, y1 - (j + 1) * pas)) continue;
       const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
       idx.push(a, c, b, b, c, d);
     }
@@ -458,11 +474,20 @@ export class Vue3D {
       rep.add(boite(bandeau, 2 * w + 0.6, 0.45, ep + 0.2, 0, hv + 0.25, 0));             // bandeau de rive
       rep.add(boite(betonSombre, 0.5, hv, ep + 0.3, -w - 0.25, hv / 2, 0));               // chants de l'ouverture
       rep.add(boite(betonSombre, 0.5, hv, ep + 0.3, w + 0.25, hv / 2, 0));
-      // murs de soutènement, côté extérieur du tunnel, qui s'abaissent vers la route
-      for (const c of [-1, 1]) {
-        for (let k = 0; k < 6; k++) {
-          const hh = Math.max(1.0, 3.2 - k * 0.4);
-          rep.add(boite(betonSombre, 0.5, hh, 5.2, c * (w + 0.45), hh / 2, -sens * -(ep / 2 + 2.6 + k * 5)));
+      // murs de soutènement, côté extérieur du tunnel, qui s'abaissent vers la route : chaque tronçon suit la route
+      // (cap, altitude et largeur à son abscisse), car les portails sont dans des virages
+      for (let k = 0; k < 6; k++) {
+        const hh = Math.max(1.0, 3.2 - k * 0.4);
+        const sk = s0 - sens * (ep / 2 + 2.6 + k * 5);
+        const pk = P.point(sk);
+        const wk = pk.larg / 2 + 1.0;
+        for (const c of [-1, 1]) {
+          const mur = boite(betonSombre, 0.5, hh, 5.2, c * (wk + 0.45), hh / 2, 0);
+          const repM = new THREE.Group();
+          repM.add(mur);
+          repM.rotation.y = -pk.cap;
+          repM.position.copy(aT(pk.x, pk.y, pk.z));
+          g.add(repM);
         }
       }
       // positionnement : au point s0, orientée selon le cap de la route ; l'extérieur est du côté opposé à l'intérieur

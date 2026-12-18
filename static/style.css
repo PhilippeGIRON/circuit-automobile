@@ -129,7 +129,7 @@ canvas.fig { width: 100%; display: block; border: 1px solid var(--bord); border-
 .vide { color: var(--texte-3); }
 .pastille-etat { display: inline-block; width: .65rem; height: .65rem; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--texte-3); margin-right: .4rem; } .pastille-etat.on { background: var(--attention); border-color: var(--attention); }
 .libre { margin-top: .5rem; } .glossaire dt { font-weight: 600; margin-top: .45rem; } .glossaire dd { margin: 0; color: var(--texte-2); font-size: .9rem; }
-svg.schema { width: 100%; height: auto; max-width: 62rem; background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); }
+svg.schema { width: 100%; height: auto; background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); }
 .schema text { fill: var(--texte); font-size: 14px; text-anchor: middle; font-weight: 600; } .schema text.pt { font-size: 11px; font-weight: 400; fill: var(--texte-2); }
 .schema .blocs rect { fill: color-mix(in srgb, var(--accent) 8%, var(--surface)); stroke: var(--accent); stroke-width: 1.5; } .schema .blocs rect.env { fill: var(--surface-2); stroke: var(--texte-2); } .schema .blocs rect.sec { fill: var(--surface); stroke-dasharray: 4 3; }
 .schema .blocs a:hover rect { filter: brightness(.94); } .schema a { cursor: pointer; }
@@ -143,5 +143,6 @@ svg.schema { width: 100%; height: auto; max-width: 62rem; background: var(--surf
 @media (max-width: 1000px) { .corps { grid-template-columns: 1fr; } .colonne-reglages { position: static; max-height: none; } }
 @media (max-width: 900px) { .plan { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } }
 .plan[hidden] { display: none; }
-.deux-col.arch { grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr); }
+.deux-col.arch { grid-template-columns: minmax(0, 5fr) minmax(14rem, 1fr); }
 .tableau.essais th:nth-child(-n+2), .tableau.essais td:nth-child(-n+2) { text-align: left; }
+.glossaire { columns: 22rem 2; column-gap: 2.5rem; max-width: 70rem; } .glossaire dt, .glossaire dd { break-inside: avoid; }
