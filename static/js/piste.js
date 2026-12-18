@@ -14,6 +14,32 @@ export class Piste {
     this.courbure = Float64Array.from(d.courbure);
     this.virages = d.virages;
     this.tunnel = d.tunnel || null;
+    this.stands = d.stands || null;      // voie des stands (axe, largeur, lignes d'entrée et de sortie) ; absente : arrêt sur la piste
+    // Largeur des vibreurs (hors chaussée) : 1,6 m, sauf dans l'épingle du Grand Hôtel (Fairmont) où la piste est bordée
+    // directement par le trottoir et la glissière, sans vibreur : ramp de 12 m aux deux bouts
+    this.vib = new Float64Array(this.n).fill(1.6);
+    const ep = (this.virages || []).find((v) => /pingle/i.test(v.nom));
+    if (ep) {
+      for (let i = 0; i < this.n; i++) {
+        const s = i * this.pas;
+        const dist = Math.max(ep.debut - s, s - ep.fin, 0);
+        this.vib[i] = 0.15 + (1.6 - 0.15) * Math.min(1, dist / 12);
+      }
+    }
+    // Côté droit : vibreurs et glissière ; la voie des stands longe la glissière sans vibreur, avec des ouvertures à l'entrée et à la sortie
+    this.vibD = Float64Array.from(this.vib);
+    this.ouvD = new Uint8Array(this.n);
+    if (this.stands) {
+      const ouv = this.stands.ouverture;                       // intervalles d'abscisses dépliées autour de la ligne (L = ligne d'arrivée)
+      const zone = [ouv[0][1], ouv[1][0]];                      // entre les deux ouvertures : voie parallèle, sans vibreur
+      for (let i = 0; i < this.n; i++) {
+        const s = i * this.pas;
+        const u = s < this.L / 2 ? s + this.L : s;
+        if (ouv.some(([a, b]) => u >= a && u <= b)) this.ouvD[i] = 1;
+        const dist = Math.max(zone[0] - u, u - zone[1], 0);
+        this.vibD[i] = Math.min(this.vibD[i], 0.15 + (1.6 - 0.15) * Math.min(1, dist / 12));
+      }
+    }
     this.cap = new Float64Array(this.n);
     for (let i = 0; i < this.n; i++) {
       const j = (i + 1) % this.n;
@@ -34,9 +60,27 @@ export class Piste {
       y: this.y[i] + (this.y[j] - this.y[i]) * t,
       z: this.z[i] + (this.z[j] - this.z[i]) * t,
       larg: this.largeur[i] + (this.largeur[j] - this.largeur[i]) * t,
+      vib: this.vib[i] + (this.vib[j] - this.vib[i]) * t,
+      vibD: this.vibD[i] + (this.vibD[j] - this.vibD[i]) * t,
       courb: this.courbure[i] + (this.courbure[j] - this.courbure[i]) * t,
       cap,
     };
+  }
+
+  // La voie des stands comme une piste à part (mêmes indices que la piste : même abscisse s) : identique à la piste hors de la zone,
+  // axe et largeur propres de l'entrée à la fusion de sortie. Une voiture qui la suit s'y repère comme sur la piste.
+  voieStands() {
+    const S = this.stands;
+    if (!S) return null;
+    const x = Array.from(this.x), y = Array.from(this.y), larg = Array.from(this.largeur);
+    for (let k = 0; k < S.n; k++) {
+      const i = (S.i0 + k) % this.n;
+      x[i] = S.x[k]; y[i] = S.y[k]; larg[i] = S.largeur[k];
+    }
+    const d = { nom: this.nom + " (voie des stands)", n: this.n, longueur: this.L, x, y, z: Array.from(this.z), largeur: larg, courbure: Array.from(this.courbure), virages: [], tunnel: null };
+    const v = new Piste(d);
+    v.vib.fill(0.15); v.vibD.fill(0.15);
+    return v;
   }
 
   // Pente (dz/ds) à l'abscisse s.
@@ -80,6 +124,8 @@ export class Piste {
           i, s: (i + t) * this.pas, d, cap,
           z: this.z[i] + (this.z[j] - this.z[i]) * t,
           larg: this.largeur[i] + (this.largeur[j] - this.largeur[i]) * t,
+          vib: this.vib[i] + (this.vib[j] - this.vib[i]) * t,
+          vibD: this.vibD[i] + (this.vibD[j] - this.vibD[i]) * t,
         };
       }
     }

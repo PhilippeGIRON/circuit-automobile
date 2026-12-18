@@ -180,9 +180,9 @@ export function decider(cap, mes, P, E) {
   if (stands.actif) {
     for (let i = 0; i < N; i++) {
       const avant = stands.distLigne - pts[i].s;        // distance du point à la ligne (négatif : au-delà)
-      if (stands.libere) { if (avant > -40 && avant < 330) vlim[i] = Math.min(vlim[i], 22.2); }
+      if (stands.libere) { if (avant > -stands.apres && avant < stands.entree) vlim[i] = Math.min(vlim[i], stands.vlimite); }
       else {
-        if (avant < 330) vlim[i] = Math.min(vlim[i], 22.2);
+        if (avant < stands.entree) vlim[i] = Math.min(vlim[i], stands.vlimite);
         if (avant <= 0.5) vlim[i] = 0;
       }
     }
@@ -348,7 +348,7 @@ export class Voiture {
     // Position sur la piste et murs
     const loc = this.piste.localiser(this.x, this.y, this.i);
     this.i = loc.i; this.s = loc.s; this.d = loc.d; this.z = loc.z;
-    const limite = loc.larg / 2 - 0.3;
+    const limite = loc.larg / 2 + (loc.vib ?? 1.6) + 0.05 - CONSTANTES.demiLargeur - 0.1;   // glissière après les vibreurs (1,6 m ; aucun dans l'épingle)
     this.contact = Math.max(0, this.contact - dt);
     if (Math.abs(loc.d) > limite) {
       const dir = Math.sign(loc.d);
@@ -488,6 +488,7 @@ export class Course {
     this.schema = schema;
     this.params = { ...parametres };
     this.voitures = [new Voiture(piste, this.params, 1)];
+    this.pit = piste.voieStands ? piste.voieStands() : null;     // voie des stands (piste à part, mêmes abscisses), ou null
     this.traces = this.voitures.map(() => new Trace());
     this.reinitialiser();
   }
@@ -520,7 +521,7 @@ export class Course {
     this.acc = 0;
     this.nbTours = this.params.tours;
     this.termine = false;
-    this.voitures.forEach((v) => { v.P = { ...this.params }; v.reinitialiser(); });
+    this.voitures.forEach((v) => { v.piste = this.piste; v.P = { ...this.params }; v.reinitialiser(); });
     this.etats = this.voitures.map((v) => this.etatInitial(v));
     this.initialiserMilieu();
     this.traces.forEach((tr) => tr.vider());
@@ -586,19 +587,25 @@ export class Course {
         this.evaluerRegles(v, e);
         const prud = this.prudenceEffective(v, e);
         e.prudence = prud;
+        const S = this.piste.stands;
+        const sEntree = S ? S.s_entree : L - 330;
+        // l'arrêt n'est possible qu'à partir d'un endroit d'où l'entrée de la voie est encore devant : sinon on attend le tour suivant
+        if (this.pit && e.arretPhase === "demande" && v.piste !== this.pit && v.s > L / 2 && v.s < S.ouverture[0][0] - 60 + 0) v.piste = this.pit;
+        const possible = !this.pit || v.piste === this.pit || e.arretPhase === "sortie";
         const stands = {
-          actif: e.arretPhase === "demande" || e.arretPhase === "arret" || e.arretPhase === "sortie",
+          actif: possible && (e.arretPhase === "demande" || e.arretPhase === "arret" || e.arretPhase === "sortie"),
           distLigne: (L - v.s) % L || L, libere: e.arretPhase === "sortie", arrete: e.arretPhase === "arret",
+          entree: L - sEntree, apres: S ? S.s_sortie - L : 40, vlimite: S ? S.limite / 3.6 : 22.2,
         };
-        if (e.arretPhase === "sortie" && v.s < 100) stands.distLigne = -v.s;
+        if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
           v: v.v, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
-          stands, voisines: mesurerVoisines(this.piste, v, this.voitures),
+          stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
         const perdu = v.P.pert_perte > 0 && e.capteurs && (uniforme(v.bruit) * 100 < v.P.pert_perte);
         if (!perdu) {
-          const capt = mesurerBords(this.piste, v, v.P);
+          const capt = mesurerBords(v.piste, v, v.P);
           const cmd = decider(capt, mes, v.P, v.E);
           e.commande = cmd; e.capteurs = capt; e.plan = cmd.plan; e.vref = cmd.vref; v.mesure = mes;
         }
@@ -613,7 +620,7 @@ export class Course {
         while (h.length > 2 && h[1].t <= this.t - retard) h.shift();
         e.commandeAppliquee = h[0].t <= this.t - retard ? h[0].cmd : { volant: 0, gaz: 0, frein: 0 };
       } else { e.commandeAppliquee = e.commande; if (e.historique.length > 2) e.historique.splice(0, e.historique.length - 1); }
-      const pente = this.piste.pente(v.s);
+      const pente = v.piste.pente(v.s);
       const sAvant = v.s;
       v.pas(DT, e.commandeAppliquee, pente);
       this.suivre(v, e, sAvant, DT);
@@ -649,7 +656,7 @@ export class Course {
     const tierPrecedent = Math.floor((sAvant % L) / (L / 3)), tier = Math.floor((v.s % L) / (L / 3));
     if (tier !== tierPrecedent && tier > 0 && e.secteurs.length < 2) e.secteurs.push(this.t - e.debutTour);
     // stands : arrêt sur la ligne
-    if (e.arretPhase === "demande" && v.v < 0.4 && (L - v.s) % L < 12) {
+    if (e.arretPhase === "demande" && v.v < 0.4 && (L - v.s) % L < 12 && (!this.pit || v.piste === this.pit)) {
       e.arretPhase = "arret"; e.arretChrono = 0; e.tempsDebutArret = this.t;
     }
     if (e.arretPhase === "arret") {
@@ -662,7 +669,16 @@ export class Course {
         e.arretPhase = "sortie"; e.arretDemande = false; e.sortieDepuis = this.t;
       }
     }
-    if (e.arretPhase === "sortie" && this.t - e.sortieDepuis > 20 && v.s > 120 && v.s < L / 2) e.arretPhase = "aucune";
+    if (this.pit) {
+      const S = this.piste.stands;
+      // temps de transit entre les deux lignes de limitation de vitesse
+      if (v.piste === this.pit && e.arretPhase !== "sortie" && sAvant < S.s_entree && v.s >= S.s_entree) e.tEntreeStands = this.t;
+      if (e.arretPhase === "sortie" && sAvant < S.s_sortie - L && v.s >= S.s_sortie - L && e.tEntreeStands !== undefined) {
+        e.journal.push({ t: this.t, texte: `Voie des stands : ${(this.t - e.tEntreeStands).toFixed(1)} s entre les lignes (limite ${S.limite} km/h, ${Math.round(S.s_sortie - S.s_entree)} m)` });
+        e.tEntreeStands = undefined;
+      }
+      if (e.arretPhase === "sortie" && this.t - e.sortieDepuis > 5 && v.s > S.ouverture[1][1] - L && v.s < L / 2) { e.arretPhase = "aucune"; v.piste = this.piste; }
+    } else if (e.arretPhase === "sortie" && this.t - e.sortieDepuis > 20 && v.s > 120 && v.s < L / 2) e.arretPhase = "aucune";
     // passage de la ligne
     if (sAvant > L * 0.9 && v.s < L * 0.1 && ds > 0) this.ligne(v, e);
   }

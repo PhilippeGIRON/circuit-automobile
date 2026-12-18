@@ -7,7 +7,7 @@ Sources (lues dans ../carte-menton/donnees, jamais modifiées ; Licence Ouverte 
 Le tracé est le chemin le plus court dans le réseau routier à travers les points de passage du Grand Prix
 (Sainte-Dévote, Casino, épingle du Grand Hôtel, tunnel, port, Rascasse…), lissé puis rééchantillonné tous les ~2 m.
 Il mesure environ 3 300 m (3 337 m officiels) : l'écart vient de l'axe de la route, que les voitures ne suivent pas
-exactement. Le relevé ne contient ni les chicanes provisoires, ni les largeurs réelles de piste (10,5 m par défaut).
+exactement. Le relevé ne contient ni les chicanes provisoires, ni les largeurs réelles de piste (11 m imposés).
 
 Produit : static/circuit.json, static/terrain.json + static/terrain.bin, static/batiments.json, circuit/apercu.png.
 Le repère est local : origine en Lambert-93 (1 056 000 ; 6 303 000), x vers l'est, y vers le nord, z altitude NGF (m).
@@ -29,7 +29,7 @@ DONNEES = Path(sys.argv[1]) if len(sys.argv) > 1 else RACINE.parent / "carte-men
 ORIGINE = (1056000.0, 6303000.0)
 LONGUEUR_OFFICIELLE = 3337.0
 PAS = 2.0
-LARGEUR_DEFAUT = 10.5
+LARGEUR_DEFAUT = 11.0
 # Zone du terrain (repère local) : 1 500 m d'est en ouest, 1 800 m du sud au nord, mailles de 5 m
 TERRAIN = {"x0": -500.0, "x1": 1000.0, "y0": -800.0, "y1": 1000.0, "pas": 5.0}
 
@@ -291,6 +291,49 @@ def chicane(pts, Z, bats):
     return reechantillonner(nouv, PAS)
 
 
+def voie_des_stands(xs, ys, larg, cap, pas, total):
+    """Voie des stands : axe (mêmes indices que la piste) à droite de la ligne droite, avec entrée coupant l'épingle d'Antony Noghès
+    par l'intérieur, voie parallèle de 7 m (centre à 12,3 m de l'axe), sortie à droite de la ligne jaune de Sainte-Dévote.
+    Retourne les points de la voie pour les indices i0 … i0 + n − 1 (modulo n), ou None."""
+    n = len(xs)
+    L = total
+    s_a, s_b = 2722.0, 2832.0                  # début et fin de l'entrée (coupe de l'épingle)
+    s_c, s_d = L + 112.0, L + 168.0            # fin de la voie parallèle, puis arrivée sur le bord droit de la piste
+    s_e, s_f = L + 218.0, L + 265.0            # sortie : voie de 3,6 m le long du bord droit, puis fusion avec la piste
+    DEC, LV, LS, DS = 12.3, 7.0, 3.6, 4.5      # décalage et largeur de la voie ; largeur et décalage de la voie de sortie
+    ia, ib, ic = int(s_a / pas), int(s_b / pas), int(s_f / pas)
+    smooth = lambda t: t * t * (3 - 2 * t)
+    nx, ny = np.cos(cap), -np.sin(cap)
+    P0 = np.array([xs[ia % n], ys[ia % n]])
+    P1 = np.array([xs[ib % n] + nx[ib % n] * DEC, ys[ib % n] + ny[ib % n] * DEC])
+    ch = np.linalg.norm(P1 - P0)
+    T0 = np.array([np.sin(cap[ia % n]), np.cos(cap[ia % n])]) * ch
+    T1 = np.array([np.sin(cap[ib % n]), np.cos(cap[ib % n])]) * ch
+    pts, lg, dec = [], [], []
+    for i in range(ia, ic + 1):
+        k = i % n
+        s = i * pas
+        if i <= ib:
+            t = (i - ia) / (ib - ia)
+            h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, -2 * t**3 + 3 * t**2, t**3 - t**2
+            q = h00 * P0 + h10 * T0 + h01 * P1 + h11 * T1
+            w = larg[k] + (LV - larg[k]) * smooth(t)
+            d = DEC * smooth(t)
+        else:
+            if s <= s_c: d, w = DEC, LV
+            elif s <= s_d:
+                t = smooth((s - s_c) / (s_d - s_c)); d, w = DEC + (DS - DEC) * t, LV + (LS - LV) * t
+            elif s <= s_e: d, w = DS, LS
+            else:
+                t = smooth(min(1, (s - s_e) / (s_f - s_e))); d, w = DS * (1 - t), LS + (larg[k] - LS) * t
+            q = np.array([xs[k] + nx[k] * d, ys[k] + ny[k] * d])
+        pts.append(q); lg.append(w); dec.append(d)
+    pts = np.array(pts)
+    return {"i0": ia, "n": ic - ia + 1, "x": pts[:, 0], "y": pts[:, 1], "largeur": lg, "decal": dec,
+            "s_entree": 2745.0, "s_sortie": L + 135.0, "limite": 60, "longueur": L + 135.0 - 2745.0,
+            "s_boxes": [2850.0, L + 70.0], "ouverture": [[s_a - 4, s_b + 4], [L + 125.0, s_f + 6]]}
+
+
 def main():
     print("Réseau routier…")
     aretes = charger_routes()
@@ -334,7 +377,7 @@ def main():
     xs, ys = pts[:, 0], pts[:, 1]
     # largeur : valeur de l'arête la plus proche, lissée
     larg = np.array([largeurs[int(np.argmin(np.hypot(brut[:, 0] - x, brut[:, 1] - y)))] for x, y in pts])
-    larg = periodique_gauss(larg, 15)
+    larg = np.full(n, LARGEUR_DEFAUT)   # largeur imposée : 11 m (les largeurs de la BD TOPO, rarement renseignées, ne sont pas fiables)
 
     # Ligne de départ : 25 m avant le point « départ »
     dep = np.array(PASSAGES[0][1:])
@@ -349,6 +392,11 @@ def main():
     courbure = periodique_gauss(dcap / np.hypot(dx, dy), 1.5)
     # la piste ne peut pas être plus large que le double du rayon (sinon le bord intérieur se replie)
     larg = periodique_gauss(np.minimum(larg, 1.8 / np.maximum(np.abs(courbure), 1e-3)), 3.0)
+    # idem avec le rayon mesuré entre points voisins (la courbure lissée ci-dessus sous-estime les coudes très serrés d'une épingle) :
+    # la chaussée se rétrécit au sommet du virage pour que son bord intérieur, les vibreurs et la glissière ne se replient pas
+    dcr = np.abs((np.roll(cap, -1) - cap + np.pi) % (2 * np.pi) - np.pi) / (np.hypot(dx, dy) + 1e-9)
+    kmax = np.max([np.roll(dcr, j) for j in range(-4, 5)], axis=0)
+    larg = np.minimum(larg, periodique_gauss(1.7 / np.maximum(kmax, 1e-3), 1.5))
     sens_horaire = np.sum(dx * (np.append(ys[1:], ys[0]) + ys)) > 0
 
     # Altitude de l'axe : MNT lissé ; dans le tunnel, interpolation entre les deux entrées
@@ -408,6 +456,22 @@ def main():
     for v in virages:
         print(f"  {v['nom']:<26} {v['debut']:7.0f} → {v['fin']:7.0f} m  {v['sens']}")
 
+    # ---------------------------------------------------------------- voie des stands
+    stands = voie_des_stands(xs, ys, larg, cap, pas, total)
+    idx_t = np.zeros(n, bool)
+    if tun:
+        idx_t[int(tun["debut"] / pas):int(tun["fin"] / pas) + 1] = True
+    xr, yr, zr, lr, tr = xs, ys, zs, larg, idx_t
+    if stands:
+        ids = [(stands["i0"] + k) % n for k in range(stands["n"])]
+        sup = [k for k, i in enumerate(ids) if abs(stands["decal"][k]) > 0.5]
+        xr = np.concatenate([xs, np.array(stands["x"])[sup]])
+        yr = np.concatenate([ys, np.array(stands["y"])[sup]])
+        zr = np.concatenate([zs, zs[[ids[k] for k in sup]]])
+        lr = np.concatenate([larg, np.array(stands["largeur"])[sup] + 2.0])
+        tr = np.concatenate([idx_t, np.zeros(len(sup), bool)])
+        print(f"  voie des stands : {stands['s_entree']:.0f} → {stands['s_sortie']:.0f} m ({stands['longueur']:.0f} m de voie)")
+
     donnees = {
         "nom": "Circuit de Monaco (axe des routes, IGN BD TOPO et LiDAR HD)",
         "longueur": round(total, 2), "pas": round(pas, 4), "n": n,
@@ -417,6 +481,9 @@ def main():
     }
     if tun:
         donnees["tunnel"] = tun
+    if stands:
+        donnees["stands"] = {k: ([round(float(v), 2) for v in stands[k]] if k in ("x", "y", "largeur", "decal") else stands[k])
+                             for k in ("i0", "n", "x", "y", "largeur", "decal", "s_entree", "s_sortie", "limite", "longueur", "s_boxes", "ouverture")}
     (RACINE / "static" / "circuit.json").write_text(json.dumps(donnees, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
     # ---------------------------------------------------------------- terrain
@@ -440,16 +507,16 @@ def main():
         idx_tun[int(tun["debut"] / pas):int(tun["fin"] / pas) + 1] = True
     tun_pt = np.zeros(tx.size, bool)
     plafond = np.full(tx.size, np.inf)      # altitude maximale du terrain : sous toute route voisine (épingle, deux tronçons côte à côte)
-    reach = larg / 2 + 6.0
+    reach = lr / 2 + 6.0
     for k in range(0, tx.size, 4000):
         sl = slice(k, k + 4000)
-        d = np.hypot(tx[sl, None] - xs[None, :], ty[sl, None] - ys[None, :])
-        plafond[sl] = np.where((d < reach[None, :]) & ~idx_tun[None, :], zs[None, :] - 0.25, np.inf).min(1)
+        d = np.hypot(tx[sl, None] - xr[None, :], ty[sl, None] - yr[None, :])
+        plafond[sl] = np.where((d < reach[None, :]) & ~tr[None, :], zr[None, :] - 0.25, np.inf).min(1)
         j = d.argmin(1)
         dmin[sl] = d[np.arange(d.shape[0]), j]
-        zroute[sl] = zs[j]
-        demi[sl] = larg[j] / 2
-        tun_pt[sl] = idx_tun[j]
+        zroute[sl] = zr[j]
+        demi[sl] = lr[j] / 2
+        tun_pt[sl] = tr[j]
     w = np.clip((dmin - (demi + 1.5)) / 9.0, 0, 1)
     w = w * w * (3 - 2 * w)
     hv = h.ravel()
@@ -490,16 +557,16 @@ def main():
                 ignores += 1
                 continue
             # jamais sur la piste (sauf au-dessus du tunnel)
-            d = np.hypot(ax[:, None, 0] - xs[None, :], ax[:, None, 1] - ys[None, :])
+            d = np.hypot(ax[:, None, 0] - xr[None, :], ax[:, None, 1] - yr[None, :])
             j = d.argmin(1)
-            if np.any((d.min(1) < larg[j] / 2 + 1.5) & ~idx_tun[j]):
+            if np.any((d.min(1) < lr[j] / 2 + 1.5) & ~tr[j]):
                 ignores += 1
                 continue
             base = float(echantillon(Z, ax[:, 0], ax[:, 1]).min())
             # pied du mur : sous le terrain terrassé aussi (sinon l'immeuble flotte au bord de la route)
             pied = min(base, float(sol_terrain(h, ax[:, 0], ax[:, 1]).min()))
             # au-dessus du tunnel : le mur ne descend pas dans le tunnel (on verrait les fondations à l'intérieur)
-            sur_tunnel = tun is not None and (np.any(idx_tun[j] & (d.min(1) < larg[j] / 2 + 4)) or couvre_tunnel(ax, xs, ys, idx_tun))
+            sur_tunnel = tun is not None and (np.any(tr[j] & (d.min(1) < lr[j] / 2 + 4)) or couvre_tunnel(ax, xs, ys, idx_tun))
             if sur_tunnel:
                 k = np.where(idx_tun)[0]
                 dk = np.hypot(ax[:, None, 0] - xs[None, k], ax[:, None, 1] - ys[None, k]).min(0)

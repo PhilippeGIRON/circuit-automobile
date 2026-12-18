@@ -12,7 +12,7 @@
     {"id": "plan_vitesse", "page": "vitesse", "titre": "Plan de vitesse (planification)", "aide": "Ce que la voiture croit pouvoir faire : elle en déduit une vitesse limite à chaque point de la portion de piste visible."},
     {"id": "regul_vitesse", "page": "vitesse", "titre": "Régulateur d'accélérateur (PI)", "aide": "L'asservissement qui amène la vitesse mesurée sur la vitesse prévue."},
     {"id": "freinage", "page": "freinage", "titre": "Freinage", "aide": "Anticipation, intensité et ménagement des freins."},
-    {"id": "pneus", "page": "pneus", "titre": "Pneus et arrêts aux stands", "aide": "Règles de changement des pneumatiques : l'arrêt se fait sur la ligne, à la fin du tour où la règle se déclenche."},
+    {"id": "pneus", "page": "pneus", "titre": "Pneus et arrêts aux stands", "aide": "Règles de changement des pneumatiques : la voiture entre dans la voie des stands (avant Antony Noghès) à la fin du tour où la règle se déclenche."},
     {"id": "tactique", "page": "tactique", "titre": "Règles de tactique", "aide": "Règles qui modifient la prudence selon l'état de la voiture et de la course."}
   ],
   "parametres": [
@@ -60,7 +60,7 @@
     {"cle": "arret_usure", "section": "pneus", "libelle": "Changer les pneus à partir d'une usure de", "unite": "%", "min": 20, "max": 100, "pas": 1, "defaut": 70, "aide": "Règle : dès que l'usure atteint ce seuil, arrêt aux stands à la fin du tour (si plus d'un tour à courir)."},
     {"cle": "arret_tour", "section": "pneus", "libelle": "Arrêt programmé à la fin du tour", "unite": "0 = aucun", "min": 0, "max": 78, "pas": 1, "defaut": 0, "aide": "Arrêt aux stands à la fin de ce tour, quelle que soit l'usure."},
     {"cle": "pneu_arret", "section": "pneus", "type": "choix", "choix": ["tendre", "moyen", "dur"], "libelle": "Pneus montés à l'arrêt", "unite": "", "defaut": "dur", "aide": "Gomme choisie au changement."},
-    {"cle": "arret_duree", "section": "pneus", "libelle": "Durée à l'arrêt", "unite": "s", "min": 1.8, "max": 8, "pas": 0.1, "defaut": 2.4, "aide": "Immobilisation sur la ligne ; s'y ajoutent le ralentissement dans la voie des stands (80 km/h) et le freinage."},
+    {"cle": "arret_duree", "section": "pneus", "libelle": "Durée à l'arrêt", "unite": "s", "min": 1.8, "max": 8, "pas": 0.1, "defaut": 2.4, "aide": "Immobilisation au stand ; s'y ajoutent le passage de la voie des stands (470 m limités à 60 km/h) et le freinage."},
     {"cle": "eco_seuil", "section": "tactique", "libelle": "Économiser les pneus à partir d'une usure de", "unite": "%", "min": 0, "max": 100, "pas": 1, "defaut": 45, "aide": "Au-delà, la voiture réduit sa prudence pour ménager les pneus."},
     {"cle": "eco_reduc", "section": "tactique", "libelle": "Réduction de l'adhérence utilisée (économie)", "unite": "0 à 0,2", "min": 0, "max": 0.2, "pas": 0.01, "defaut": 0.04, "aide": "Retranchée à l'adhérence utilisée dans les virages."},
     {"cle": "attaque_tours", "section": "tactique", "libelle": "Attaque finale sur les derniers tours", "unite": "tours", "min": 0, "max": 10, "pas": 1, "defaut": 0, "aide": "0 : pas d'attaque finale."},

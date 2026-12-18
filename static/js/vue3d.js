@@ -159,15 +159,15 @@ export class Vue3D {
     this.scene.add(route);
 
     // Bords blancs, larges bandes de vibreurs rouges et blancs (1,6 m, jusqu'à la glissière, blocs de 3 m comme sur les photos)
-    const L_VIB = 1.6, E_VIB = 0.4, LONG_VIB = 3;
+    const LONG_VIB = 3;   // vibreurs entièrement hors de la chaussée (largeur roulable = largeur du tracé)
     const po = { polygonOffset: true, polygonOffsetFactor: -2 };
-    const lignes = new THREE.Mesh(bande((k, w) => -w + L_VIB - E_VIB, (k, w) => -w + L_VIB - E_VIB + 0.2, 0.03, () => [0.95, 0.95, 0.95]), mat(po));
-    const lignesD = new THREE.Mesh(bande((k, w) => w - L_VIB + E_VIB - 0.2, (k, w) => w - L_VIB + E_VIB, 0.03, () => [0.95, 0.95, 0.95]), mat(po));
+    const lignes = new THREE.Mesh(bande((k, w) => -w, (k, w) => -w + 0.2, 0.03, () => [0.95, 0.95, 0.95]), mat(po));
+    const lignesD = new THREE.Mesh(bande((k, w) => w - 0.2, (k, w) => w, 0.03, () => [0.95, 0.95, 0.95]), mat(po));
     const rayures = toileRayures();
     const matVib = () => new THREE.MeshLambertMaterial({ map: rayures, side: THREE.DoubleSide, ...po });
     const blancs = () => [1, 1, 1];
-    const vibG = new THREE.Mesh(bande((k, w) => -w - E_VIB, (k, w) => -w + L_VIB - E_VIB, 0.035, blancs, { echelleV: 2 * LONG_VIB }), matVib());
-    const vibD = new THREE.Mesh(bande((k, w) => w - L_VIB + E_VIB, (k, w) => w + E_VIB, 0.035, blancs, { echelleV: 2 * LONG_VIB }), matVib());
+    const vibG = new THREE.Mesh(bande((k, w) => -w - P.vib[k], (k, w) => -w, 0.035, blancs, { echelleV: 2 * LONG_VIB }), matVib());
+    const vibD = new THREE.Mesh(bande((k, w) => w, (k, w) => w + P.vibD[k], 0.035, blancs, { echelleV: 2 * LONG_VIB }), matVib());
     this.scene.add(lignes, lignesD, vibG, vibD);
 
     // Glissières : face côté piste (gris métal) et sommet rouge et blanc
@@ -177,7 +177,7 @@ export class Vue3D {
       for (let i = 0; i <= n; i++) {
         const k = i % n;
         const [nx, ny] = normale(k);
-        const w = P.largeur[k] / 2 + 0.45;
+        const w = P.largeur[k] / 2 + (cote > 0 ? P.vibD[k] : P.vib[k]) + 0.05;
         const x0 = P.x[k] + nx * w * cote, y0 = P.y[k] + ny * w * cote;
         const x1 = P.x[k] + nx * (w + 0.35) * cote, y1 = P.y[k] + ny * (w + 0.35) * cote;
         const z = P.z[k];
@@ -186,7 +186,7 @@ export class Vue3D {
         const alt = Math.floor(i * P.pas / 6) % 2;
         const gris = [0.72, 0.74, 0.78], haut = alt ? [0.85, 0.08, 0.1] : [0.96, 0.96, 0.96];
         col.push(...gris, ...gris, ...haut, ...haut);
-        if (i < n) { const o = i * 4; idx.push(o, o + 1, o + 4, o + 4, o + 1, o + 5, o + 1, o + 2, o + 5, o + 5, o + 2, o + 6, o + 2, o + 3, o + 6, o + 6, o + 3, o + 7); }
+        if (i < n && !(cote > 0 && (P.ouvD[k] || P.ouvD[(k + 1) % n]))) { const o = i * 4; idx.push(o, o + 1, o + 4, o + 4, o + 1, o + 5, o + 1, o + 2, o + 5, o + 5, o + 2, o + 6, o + 2, o + 3, o + 6, o + 6, o + 3, o + 7); }
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -196,6 +196,7 @@ export class Vue3D {
       return new THREE.Mesh(g, mat());
     };
     this.scene.add(glis(-1), glis(1));
+    this.construireStands();
 
     if (!this.env) {
     // Plateau de terre de chaque côté (limité pour ne jamais recouvrir une autre partie de la piste), puis falaise vers la mer
@@ -318,7 +319,7 @@ export class Vue3D {
     if (tn) {
       for (const [s0, dedans] of [[tn.debut, 1], [tn.fin, -1]]) {
         const q = this.piste.point(s0);
-        trous.push({ x: q.x, y: q.y, fx: Math.sin(q.cap), fy: Math.cos(q.cap), demi: q.larg / 2 + 1.5, a0: dedans > 0 ? -7 : -9, a1: dedans > 0 ? 9 : 7 });
+        trous.push({ x: q.x, y: q.y, fx: Math.sin(q.cap), fy: Math.cos(q.cap), demi: q.larg / 2 + 2.6, a0: dedans > 0 ? -7 : -9, a1: dedans > 0 ? 9 : 7 });
       }
     }
     const dansTrou = (xn, yn) => trous.some((t) => {
@@ -394,7 +395,7 @@ export class Vue3D {
     let m = 0;
     for (let i = i0; i <= i1; i++) {
       const [nx, ny] = normale(i);
-      const w = P.largeur[i] / 2 + 1.0, h = 7;
+      const w = P.largeur[i] / 2 + 2.1, h = 7;
       const z = P.z[i];
       for (const [cote, dh] of [[-1, 0], [1, 0]]) {
         pos.push(P.x[i] + nx * w * cote, z, -(P.y[i] + ny * w * cote), P.x[i] + nx * w * cote, z + h, -(P.y[i] + ny * w * cote));
@@ -461,7 +462,7 @@ export class Vue3D {
       const sens = entree ? 1 : -1;                 // vers l'intérieur du tunnel
       const p = P.point(s0);
       const i = Math.round(s0 / P.pas) % P.n;
-      const w = P.largeur[i] / 2 + 1.0;             // demi-largeur de la voûte
+      const w = P.largeur[i] / 2 + 2.1;             // demi-largeur de la voûte
       const hv = 7;                                 // hauteur de la voûte
       const sol = this.altitudeTerrain(p.x, p.y);
       const haut = Math.min(22, Math.max(hv + 2.2, (sol ?? 0) - p.z + 1.5));   // le mur dépasse le terrain ou, à défaut, la voûte
@@ -480,7 +481,7 @@ export class Vue3D {
         const hh = Math.max(1.0, 3.2 - k * 0.4);
         const sk = s0 - sens * (ep / 2 + 2.6 + k * 5);
         const pk = P.point(sk);
-        const wk = pk.larg / 2 + 1.0;
+        const wk = pk.larg / 2 + 2.1;
         for (const c of [-1, 1]) {
           const mur = boite(betonSombre, 0.5, hh, 5.2, c * (wk + 0.45), hh / 2, 0);
           const repM = new THREE.Group();
@@ -496,6 +497,87 @@ export class Vue3D {
       g.add(rep);
     }
     this.scene.add(g);
+  }
+
+  // Voie des stands : chaussée de l'entrée (qui coupe l'épingle d'Antony Noghès) à la fusion de sortie, lignes blanches, lignes de
+  // limitation de vitesse, ligne jaune de sortie le long de Sainte-Dévote, rangée d'arbres entre la piste et la voie, garages côté port
+  construireStands() {
+    const P = this.piste, S = P.stands;
+    if (!S) return;
+    const V = P.voieStands();
+    const n = P.n, L = P.L;
+    const idx = (u) => Math.round(u / P.pas);
+    const mat = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, ...o });
+    // ruban le long de la voie : de l'indice a à b (dépliés), décalage latéral d0 → d1 par rapport à l'axe de la voie (fonctions de l'indice)
+    const ruban = (a, b, d0, d1, dz, couleur, opts) => {
+      const pos = [], ix = [];
+      for (let i = a; i <= b; i++) {
+        const k = ((i % n) + n) % n;
+        const w = V.largeur[k] / 2;
+        const nx = Math.cos(V.cap[k]), ny = -Math.sin(V.cap[k]);
+        const l0 = d0(k, w), l1 = d1(k, w);
+        pos.push(V.x[k] + nx * l0, V.z[k] + dz, -(V.y[k] + ny * l0), V.x[k] + nx * l1, V.z[k] + dz, -(V.y[k] + ny * l1));
+        if (i < b) { const o = (i - a) * 2; ix.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(ix);
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat(couleur, opts));
+      this.scene.add(m);
+      return m;
+    };
+    const a = S.i0, b = S.i0 + S.n - 1;
+    ruban(a, b, (k, w) => -w, (k, w) => w, 0.03, 0x3b3c40);                                     // chaussée
+    // lignes blanches de rive sur la voie parallèle
+    const ia = idx(S.ouverture[0][1]), ib = idx(S.ouverture[1][0]);
+    ruban(ia, ib, (k, w) => -w + 0.15, (k, w) => -w + 0.35, 0.045, 0xf2f2f2);
+    ruban(ia, ib, (k, w) => w - 0.35, (k, w) => w - 0.15, 0.045, 0xf2f2f2);
+    // ligne jaune de sortie : bord gauche de la voie de sortie, sur la piste, le long du virage de Sainte-Dévote
+    ruban(idx(L + 150), idx(L + 228), (k, w) => -w - 0.1, (k, w) => -w + 0.1, 0.05, 0xf2c500);
+    // lignes de limitation de vitesse (entrée et sortie) : bande blanche en travers
+    for (const sl of [S.s_entree, S.s_sortie]) {
+      const k = idx(sl) % n, w = V.largeur[k] / 2;
+      const nx = Math.cos(V.cap[k]), ny = -Math.sin(V.cap[k]), fx = Math.sin(V.cap[k]), fy = Math.cos(V.cap[k]);
+      const pos = [], ix = [0, 2, 1, 1, 2, 3];
+      for (const [l, f] of [[-w, 0], [w, 0], [-w, 0.5], [w, 0.5]]) pos.push(V.x[k] + nx * l + fx * f, V.z[k] + 0.05, -(V.y[k] + ny * l + fy * f));
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(ix); g.computeVertexNormals();
+      this.scene.add(new THREE.Mesh(g, mat(0xffffff, { polygonOffsetFactor: -6 })));
+    }
+    // arbres entre la piste et la voie (sur le bord droit de la piste, derrière la glissière)
+    const troncs = [], cimes = [];
+    for (let u = S.ouverture[0][1] + 10; u < S.ouverture[1][0] - 8; u += 9) {
+      const p = P.point(u);
+      const nx = Math.cos(p.cap), ny = -Math.sin(p.cap);
+      const dec = p.larg / 2 + p.vibD + 0.4 + 1.3;
+      troncs.push([p.x + nx * dec, p.y + ny * dec, p.z]);
+    }
+    const mt = new THREE.Matrix4();
+    const itr = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 2.6, 6), new THREE.MeshLambertMaterial({ color: 0x5b4331 }), troncs.length);
+    const icm = new THREE.InstancedMesh(new THREE.SphereGeometry(1.5, 8, 6), new THREE.MeshLambertMaterial({ color: 0x3f7a3a }), troncs.length);
+    troncs.forEach((t, k) => {
+      mt.makeTranslation(t[0], t[2] + 1.3, -t[1]); itr.setMatrixAt(k, mt);
+      mt.makeTranslation(t[0], t[2] + 3.6, -t[1]); icm.setMatrixAt(k, mt);
+    });
+    this.scene.add(itr, icm);
+    // garages côté port : bloc continu derrière la voie, façades alternées
+    const palette = [0xe7e2d6, 0xd7d9dc, 0xe3d0c0, 0xc9d3dc];
+    const ig = [];
+    for (let u = S.s_boxes[0]; u < L + S.s_boxes[1]; u += 12) ig.push(u);
+    const gar = new THREE.InstancedMesh(new THREE.BoxGeometry(5, 5.2, 11.4), new THREE.MeshLambertMaterial({ color: 0xffffff }), ig.length);
+    const q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
+    ig.forEach((u, k) => {
+      const i = idx(u) % n;
+      const nx = Math.cos(V.cap[i]), ny = -Math.sin(V.cap[i]);
+      const dec = V.largeur[i] / 2 + 3.2;
+      e.set(0, -V.cap[i], 0); q.setFromEuler(e);
+      mt.compose(aT(V.x[i] + nx * dec, V.y[i] + ny * dec, V.z[i] + 2.6), q, new THREE.Vector3(1, 1, 1));
+      gar.setMatrixAt(k, mt);
+      gar.setColorAt(k, col.set(palette[k % palette.length]));
+    });
+    this.scene.add(gar);
   }
 
   // Surface lissée passant par des sections rectangulaires arrondies (z croissant) : fuselage, nez, pontons
