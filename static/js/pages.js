@@ -1,0 +1,777 @@
+// Pages d'étude : une par aspect de la programmation de la voiture « robot ». Chaque page réunit le principe (automatique), les réglages
+// de cet aspect, et des figures : essais en laboratoire (réponses indicielles, courbes théoriques, recalculés à chaque modification)
+// et oscilloscopes en direct sur la course qui tourne.
+import * as reglages from "./reglages.js";
+import { tracer, oscillo, preparer, COULEURS } from "./trace.js";
+import {
+  CONSTANTES, GOMMES, G, KMH, Voiture, mesurerBords, milieuEtCourbure, vitesseVirage, decelerationDispo,
+  reponseColonne, reponseVitesse, indicateursEchelon,
+} from "./moteur.js";
+
+const css = (n) => getComputedStyle(document.body).getPropertyValue(n).trim();
+const fr = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d).replace(".", ",") : "—");
+const DEG = 180 / Math.PI;
+const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur" };
+const P = () => reglages.lireEffectives();
+
+// Appui aérodynamique réel (m/s² par (m/s)²) : le pilote en suppose une valeur (réglage), la voiture a celle-ci
+const appuiReel = (masseRel = 1) => 0.5 * CONSTANTES.rho * CONSTANTES.ClA / (CONSTANTES.masse * masseRel);
+
+// Adhérence réelle disponible (g) pour une gomme, une usure et les perturbations du moment
+const muReel = (p, gomme = p.pneu_depart, usure = 0) => GOMMES[gomme].mu * Voiture.adherenceUsure(usure) * (1 - p.pert_adh_perte / 100);
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Définition des pages
+// ----------------------------------------------------------------------------------------------------------------------------------
+function virageBandes(X) {
+  return X.piste.virages.map((v) => ({ x0: v.debut, x1: v.fin }));
+}
+
+export const PAGES = [
+  { id: "course", titre: "Course", court: "Course" },
+
+  // ---------------------------------------------------------------------------------------------------------- architecture
+  {
+    id: "architecture", titre: "Architecture du pilote", court: "Architecture", sections: [],
+    resume: "Une voiture « robot » est une chaîne de traitement bouclée : elle mesure, décide, commande, et la voiture réagit. Cliquez sur un bloc pour accéder à son réglage.",
+    html: () => ARCHITECTURE,
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- capteurs
+  {
+    id: "capteurs", titre: "Capteurs et traitement du signal", court: "Capteurs", sections: ["cap_mesure", "cap_filtre"],
+    resume: "Le pilote ne connaît pas le circuit : il ne dispose que de mesures. La qualité de la mesure (portée, résolution, bruit) fixe la qualité de tout le reste.",
+    notions: [
+      "<b>Mesure</b> : à 25 Hz, le pilote reçoit la position, dans le repère de la voiture, de points des bords gauche et droit de la piste, tous les <i>écart entre deux mesures</i> mètres, jusqu'à la <i>portée</i>.",
+      "<b>Courbure estimée</b> : on la déduit en faisant passer un cercle par trois points voisins du milieu de piste. Cette opération <b>amplifie le bruit</b> : une erreur de 30 cm sur des points distants de 4 m donne une courbure fausse de plusieurs fois la courbure d'un virage.",
+      "<b>Filtrage</b> : une moyenne glissante sur plusieurs points réduit le bruit, mais arrondit les virages (biais) et retarde leur détection. C'est le compromis fondamental <i>bruit / fidélité</i>.",
+    ],
+    experiences: [
+      "Sur la page « Perturbations », mettez un bruit de 0,3 m. Revenez ici : la courbure estimée devient hachée et la voiture freine à tort. Augmentez le lissage à 3 : comparez.",
+      "Raccourcissez la portée à 80 m : la voiture voit les virages trop tard pour freiner. Quelle vitesse maximale devient raisonnable ?",
+      "Éloignez les mesures (10 m d'écart) : que perd-on dans les virages serrés ?",
+    ],
+    figures: [
+      {
+        id: "radar", titre: "Ce que voient les capteurs", live: true, hauteur: 360,
+        aide: "Vue du dessus, la voiture en bas. Gris : les vrais bords de piste. Couleur : les bords mesurés (avec bruit et décalage). Point vert : le point visé par le pilote.",
+        dessiner: ([c], { X, p }) => dessinerRadar(c, X),
+      },
+      {
+        id: "courbure", titre: "Courbure du milieu de piste devant la voiture", live: true,
+        aide: "Courbure vraie (gris) et courbure que le pilote estime (bleu), le long de la portée. Positif : virage à droite.",
+        dessiner: ([c], { X }) => dessinerCourbure(c, X),
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- direction
+  {
+    id: "direction", titre: "Direction : asservissement de la colonne", court: "Direction", sections: ["col", "visee"],
+    resume: "Deux étages : le pilote décide un angle de roues (visée), puis un asservissement de position de la colonne de direction l'exécute.",
+    notions: [
+      "<b>Asservissement du 2e ordre</b> : la colonne reçoit une consigne d'angle θc et applique une accélération <i>Kp·(θc − θ) − Kd·θ̇</i>. C'est un ressort (raideur Kp) et un amortisseur (Kd).",
+      "<b>Pulsation propre</b> ωn = √Kp (rad/s) et <b>coefficient d'amortissement</b> ζ = Kd / (2√Kp). Si ζ &lt; 1 la réponse dépasse la consigne et oscille ; si ζ &gt; 1 elle est lente sans dépassement ; ζ ≈ 0,7 est un bon compromis rapidité / dépassement.",
+      "<b>Saturation</b> : le moteur de direction a une vitesse maximale de braquage. Quand elle est atteinte, le système n'est plus linéaire et la réponse est plus lente que la théorie.",
+      "<b>Visée</b> : le pilote vise un point du milieu de piste situé à la distance <i>d0 + k·v</i> : loin à grande vitesse (stable mais coupe les virages), près à petite vitesse (précis).",
+    ],
+    experiences: [
+      "Amenez Kd à 5 : le dépassement est énorme, le volant oscille dans les virages. Remettez 34, puis montez à 100 : la réponse devient lente.",
+      "Doublez Kp sans changer Kd : que devient ζ ? Corrigez Kd pour retrouver ζ ≈ 0,7.",
+      "Dans le diagramme de Bode, la bande passante de la colonne dépasse-t-elle la fréquence de décision du pilote (25 Hz, soit 12,5 Hz de Nyquist) ? Que cela implique-t-il ?",
+      "Ajoutez un retard de 150 ms (page « Perturbations ») avec Kp élevé : l'asservissement devient instable.",
+    ],
+    figures: [
+      {
+        id: "echelon", titre: "Réponse à un échelon de volant (essai en laboratoire)", labo: true, hauteur: 260,
+        aide: "La consigne passe de 0 à l'angle choisi à t = 0 (la colonne simulée est celle de la voiture, avec sa vitesse de braquage limitée).",
+        controles: [
+          { id: "amp", type: "range", libelle: "Angle demandé", unite: "°", min: 1, max: 28, pas: 1, defaut: 5 },
+          { id: "pert", type: "check", libelle: "Ajouter une perturbation (bosse) à 0,75 s", defaut: false },
+        ],
+        dessiner: ([c], { p, etat }) => {
+          const amp = etat.amp / DEG;
+          const r = reponseColonne(p, amp, 1.5, { couple: etat.pert ? 3 / DEG * 420 : 0 });
+          tracer(c, {
+            series: [
+              { x: r.t, y: r.consigne.map((v) => v * DEG), couleur: COULEURS.gris, libelle: "angle demandé", tirets: true },
+              { x: r.t, y: r.angle.map((v) => v * DEG), couleur: COULEURS.bleu, libelle: "angle des roues" },
+            ],
+            xlabel: "temps (s)", ylabel: "angle (°)", lignesX: etat.pert ? [{ x: 0.75, libelle: "perturbation" }] : [],
+          });
+          const wn = Math.sqrt(p.dir_kp), z = p.dir_kd / (2 * wn);
+          const regime = z < 0.95 ? "sous-amorti (oscillant)" : z < 1.05 ? "amortissement critique" : "sur-amorti (lent)";
+          const dTh = z < 1 ? Math.exp(-Math.PI * z / Math.sqrt(1 - z * z)) * 100 : 0;
+          let txt = `ωn = ${fr(wn)} rad/s (${fr(wn / 2 / Math.PI)} Hz) · ζ = ${fr(z, 2)} : ${regime} · dépassement théorique ${fr(dTh, 0)} %`;
+          if (!etat.pert) {
+            const m = indicateursEchelon(r.t, r.angle.map((v) => v * DEG), 0, etat.amp);
+            if (m) txt += `<br>Mesuré : dépassement ${fr(m.depassement, 0)} % · montée 10-90 % ${m.montee != null ? fr(m.montee * 1000, 0) + " ms" : "—"} · réponse à 5 % ${m.reponse5 != null ? fr(m.reponse5 * 1000, 0) + " ms" : "—"}`;
+          }
+          if (r.saturee) txt += `<br><b class="alerte">Vitesse de braquage saturée (${fr(p.dir_vmax, 0)} °/s) : la réponse est plus lente que ne le dit la théorie.</b>`;
+          return txt;
+        },
+      },
+      {
+        id: "bode", titre: "Réponse en fréquence (diagramme de Bode)", labo: true, canvases: 2, hauteur: 190,
+        aide: "Gain et phase de la colonne (partie linéaire) en fonction de la pulsation. Plus le gain reste à 0 dB loin, plus la colonne suit des consignes rapides.",
+        dessiner: ([c1, c2], { p }) => {
+          const w = [], gain = [], ph = [];
+          for (let i = 0; i <= 160; i++) {
+            const om = 0.5 * Math.pow(10, i / 160 * 3);
+            const re = p.dir_kp - om * om, im = om * p.dir_kd;
+            w.push(om); gain.push(20 * Math.log10(p.dir_kp / Math.hypot(re, im))); ph.push(-Math.atan2(im, re) * DEG);
+          }
+          const wn = Math.sqrt(p.dir_kp), z = p.dir_kd / (2 * wn);
+          const nyq = Math.PI * 25;       // pulsation de Nyquist du pilote (25 Hz d'échantillonnage)
+          const lignes = [{ x: wn, libelle: "ωn", couleur: COULEURS.orange }, { x: nyq, libelle: "Nyquist du pilote", couleur: COULEURS.rouge }];
+          tracer(c1, { series: [{ x: w, y: gain, couleur: COULEURS.bleu }], logx: true, ymin: -60, ymax: 20, ylabel: "gain (dB)", lignesY: [{ y: -3, libelle: "−3 dB", couleur: COULEURS.gris }], lignesX: lignes });
+          tracer(c2, { series: [{ x: w, y: ph, couleur: COULEURS.violet }], logx: true, ymin: -180, ymax: 0, ylabel: "phase (°)", xlabel: "pulsation (rad/s)", lignesX: lignes });
+          let bp = null;
+          for (let i = 1; i < w.length; i++) if (gain[i] < -3 && gain[i - 1] >= -3) { bp = w[i]; break; }
+          const pic = z < 0.707 ? 20 * Math.log10(1 / (2 * z * Math.sqrt(1 - z * z))) : 0;
+          return `Bande passante à −3 dB : ${bp ? `${fr(bp / 2 / Math.PI)} Hz (${fr(bp, 0)} rad/s)` : "—"}${pic > 0.1 ? ` · pic de résonance ${fr(pic)} dB` : ""}.` +
+            (bp && bp > nyq ? ' <b class="alerte">La bande passante dépasse la fréquence de Nyquist du pilote : la colonne est plus rapide que ce que le pilote peut commander.</b>' : "");
+        },
+      },
+      {
+        id: "volant", titre: "En course : angle demandé et angle des roues", live: true,
+        aide: "10 dernières secondes de la course en cours.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 10, ylabel: "angle des roues (°)", courbes: [
+          { cle: "volant", libelle: "demandé par le pilote", couleur: COULEURS.gris, k: DEG, tirets: true },
+          { cle: "delta", libelle: "réel", couleur: COULEURS.bleu, k: DEG },
+        ] }),
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- trajectoire
+  {
+    id: "trajectoire", titre: "Trajectoire", court: "Trajectoire", sections: ["trajectoire"],
+    resume: "Le pilote ne suit pas le milieu de la piste : il décale le point visé pour prendre la corde à l'intérieur des virages et s'ouvrir à l'extérieur avant eux.",
+    notions: [
+      "<b>Consigne de position latérale</b> : fraction f ∈ [−1, 1] de la largeur disponible. Dans un virage, f est dirigé vers l'intérieur (corde) ; avant un virage, vers l'extérieur (ouverture).",
+      "<b>Compromis</b> : une trajectoire plus tendue permet de rouler plus vite (rayon plus grand), mais réduit la marge vis-à-vis des murs, donc la tolérance aux perturbations et aux erreurs de mesure.",
+    ],
+    experiences: [
+      "Mettez la coupe des virages à 0 : la voiture reste au milieu. Comment change le temps au tour ?",
+      "Mettez la marge avec les murs à 0,5 m et ajoutez du bruit de mesure : comptez les contacts.",
+    ],
+    figures: [
+      {
+        id: "f", titre: "Décalage demandé selon la courbure (courbe de réglage)", labo: true,
+        aide: "Fraction f de la demi-largeur utilisable : + vers la droite de la piste. En ligne droite, f = 0.",
+        dessiner: ([c], { p }) => {
+          const xs = [], dans = [], avant = [];
+          const sat = (k) => Math.min(1, Math.abs(k) / p.kappa_ref);
+          for (let i = -80; i <= 80; i++) {
+            const k = i * 0.0005;
+            xs.push(k * 1000);
+            dans.push(p.ligne_int * Math.sign(k) * sat(k) - p.ligne_ext * Math.sign(k) * sat(k) * (1 - sat(k)));
+            avant.push(-p.ligne_ext * Math.sign(k) * sat(k));
+          }
+          tracer(c, {
+            series: [
+              { x: xs, y: dans, couleur: COULEURS.bleu, libelle: "dans le virage" },
+              { x: xs, y: avant, couleur: COULEURS.orange, libelle: "avant le virage (visée encore droite)" },
+            ],
+            ymin: -1, ymax: 1, xlabel: "courbure du virage (10⁻³ m⁻¹) · positif : à droite", ylabel: "f",
+            lignesX: [{ x: -p.kappa_ref * 1000, couleur: COULEURS.gris }, { x: p.kappa_ref * 1000, couleur: COULEURS.gris }],
+          });
+          return `Au-delà d'une courbure de ${fr(p.kappa_ref * 1000, 0)} ·10⁻³ m⁻¹ (rayon ${fr(1 / p.kappa_ref, 0)} m), le décalage est maximal. Position maximale à l'intérieur : ${fr(p.ligne_int * 100, 0)} % de la demi-largeur utile.`;
+        },
+      },
+      {
+        id: "lateral", titre: "En course : position latérale sur le tour", live: true, hauteur: 260,
+        aide: "Écart à l'axe de la piste (m, positif à droite) en fonction de la distance parcourue. Les murs sont en pointillés rouges ; les bandes grises sont les virages.",
+        dessiner: ([c], { X }) => {
+          const e = X.etat();
+          const mk = (prof) => ({ x: prof.map((_, i) => i * 10 + 5), y: prof.map((v) => v) });
+          const s = [];
+          if (e.profilDDernier && e.profilDDernier.length) s.push({ ...mk(Array.from(e.profilDDernier, (v) => v ?? NaN)), couleur: COULEURS.orange, libelle: "tour précédent" });
+          const cur = Array.from(e.profilD, (v) => v ?? NaN);
+          if (cur.length) s.push({ ...mk(cur), couleur: COULEURS.bleu, libelle: "tour en cours" });
+          const demi = X.piste.largeur[0] / 2 - 0.3;
+          tracer(c, { series: s, xmin: 0, xmax: X.piste.L, ymin: -demi - 1, ymax: demi + 1, bandes: virageBandes(X), xlabel: "distance (m)", ylabel: "écart (m)",
+            lignesY: [{ y: demi, couleur: COULEURS.rouge, libelle: "mur droit" }, { y: -demi, couleur: COULEURS.rouge, libelle: "mur gauche" }] });
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- vitesse
+  {
+    id: "vitesse", titre: "Vitesse : planification et régulation", court: "Vitesse", sections: ["plan_vitesse", "regul_vitesse"],
+    resume: "Deux niveaux : la planification calcule la vitesse à ne pas dépasser en chaque point devant la voiture ; le régulateur PI amène la vitesse sur ce plan.",
+    notions: [
+      "<b>Plan de vitesse</b> : en virage, v² / R ≤ μ·(g + a·v²) donne la vitesse limite pour un rayon R, d'après l'adhérence <b>supposée</b> μ. Une passe arrière impose ensuite de pouvoir freiner à temps avant chaque limite.",
+      "<b>Modèle et réalité</b> : si l'adhérence supposée dépasse l'adhérence réelle (pneus usés, piste froide, voiture plus lourde), la voiture entre trop vite dans les virages et sort de la piste. La courbe rouge doit rester au-dessus de la bleue.",
+      "<b>Régulateur PI</b> : accélérateur = Kp·e + ∫Ki·e dt, avec e = vitesse prévue − vitesse mesurée. Le terme proportionnel donne la rapidité ; le terme intégral annule l'<b>erreur statique</b> (résistance de l'air, pente, vent).",
+      "<b>Saturation et anti-emballement</b> : l'accélérateur est limité à [0, 1] ; l'intégrateur est borné pour ne pas « s'emballer » pendant une accélération maximale.",
+    ],
+    experiences: [
+      "Mettez Ki à 0 : la vitesse se stabilise sous la consigne (erreur statique). Remettez 0,5.",
+      "Ajoutez la rafale de face dans l'essai : combien de temps le régulateur met-il à la compenser avec Ki = 0,5 ? et avec 2 ?",
+      "Montez « Adhérence utilisée » à 1,05 : la voiture est plus rapide… tant que la piste est sèche. Ajoutez 15 % de perte d'adhérence (page « Perturbations »).",
+    ],
+    figures: [
+      {
+        id: "vlim", titre: "Vitesse limite en virage : ce que croit le pilote, ce que peut la voiture", labo: true, hauteur: 260,
+        aide: "Rayon du virage en abscisse (échelle logarithmique). La voiture réelle est celle de la page « Perturbations » (adhérence de la piste, masse).",
+        dessiner: ([c], { p, X }) => {
+          const rs = [];
+          for (let i = 0; i <= 80; i++) rs.push(10 * Math.pow(10, i / 80 * 1.7));
+          const vmax = p.vmax * KMH;
+          const crois = rs.map((R) => vitesseVirage(1 / R, p, p.prudence, vmax) * 3.6);
+          const reel = (usure) => rs.map((R) => {
+            const mu = muReel(p, p.pneu_depart, usure), a = appuiReel(1 + p.pert_masse / 100) * mu;
+            const k = 1 / R;
+            const v = k <= a * 1.0001 ? vmax : Math.min(vmax, Math.sqrt(mu * G / (k - a)));
+            return v * 3.6;
+          });
+          tracer(c, {
+            series: [
+              { x: rs, y: crois, couleur: COULEURS.bleu, libelle: "supposée par le pilote" },
+              { x: rs, y: reel(0), couleur: COULEURS.rouge, libelle: "réelle, pneus neufs" },
+              { x: rs, y: reel(0.6), couleur: COULEURS.orange, libelle: "réelle, pneus usés à 60 %", tirets: true },
+            ],
+            logx: true, xmin: 10, xmax: 500, ymin: 0, ymax: Math.max(100, p.vmax + 20), xlabel: "rayon du virage (m)", ylabel: "vitesse (km/h)",
+            lignesX: [{ x: 12, libelle: "épingle", couleur: COULEURS.gris }],
+          });
+          const R = 60, i = rs.reduce((b, r, k) => (Math.abs(r - R) < Math.abs(rs[b] - R) ? k : b), 0);
+          const r1 = reel(0)[i], r2 = reel(0.6)[i];
+          return `Pour un virage de ${fr(rs[i], 0)} m de rayon : le pilote vise ${fr(crois[i], 0)} km/h ; la voiture peut tenir ${fr(r1, 0)} km/h (pneus neufs), ${fr(r2, 0)} km/h (usés à 60 %).` +
+            (crois[i] > r1 ? ' <b class="alerte">Le pilote surestime l\'adhérence : risque de sortie de piste.</b>' : crois[i] > r2 ? " Marge insuffisante quand les pneus s'usent." : "");
+        },
+      },
+      {
+        id: "echelon-v", titre: "Réponse à un échelon de vitesse (essai en laboratoire)", labo: true, canvases: 2, hauteur: 200,
+        aide: "La vraie mécanique de la voiture (moteur, traînée, adhérence) sur une ligne droite, pilotée par le seul régulateur PI. La consigne change à t = 1 s.",
+        controles: [
+          { id: "v0", type: "range", libelle: "Vitesse initiale", unite: "km/h", min: 40, max: 280, pas: 10, defaut: 100 },
+          { id: "v1", type: "range", libelle: "Vitesse demandée", unite: "km/h", min: 40, max: 300, pas: 10, defaut: 250 },
+          { id: "vent", type: "check", libelle: "Ajouter une rafale de face de 15 m/s à 12 s", defaut: false },
+        ],
+        dessiner: ([c1, c2], { p, etat }) => {
+          const r = reponseVitesse(p, etat.v0, etat.v1, 25, { vent: etat.vent ? 15 : 0, tVent: 12 });
+          tracer(c1, { series: [
+            { x: r.t, y: r.consigne, couleur: COULEURS.gris, libelle: "vitesse demandée", tirets: true },
+            { x: r.t, y: r.v, couleur: COULEURS.bleu, libelle: "vitesse de la voiture" },
+          ], ylabel: "vitesse (km/h)", lignesX: etat.vent ? [{ x: 12, libelle: "rafale" }] : [] });
+          tracer(c2, { series: [
+            { x: r.t, y: r.gaz, couleur: COULEURS.vert, libelle: "accélérateur" },
+            { x: r.t, y: r.frein, couleur: COULEURS.rouge, libelle: "frein" },
+          ], ymin: 0, ymax: 1.05, ylabel: "commande (0 à 1)", xlabel: "temps (s)" });
+          const m = indicateursEchelon(r.t, r.v, etat.v0, etat.v1, 1);
+          const fin = r.v[r.v.length - 1];
+          let txt = "";
+          if (m && etat.v1 !== etat.v0) txt = `Dépassement ${fr(m.depassement, 1)} % · temps de montée ${m.montee != null ? fr(m.montee) + " s" : "—"} · réponse à 5 % ${m.reponse5 != null ? fr(m.reponse5) + " s" : "—"}`;
+          if (etat.vent) { const avant = r.v[Math.floor(11.5 / 0.05)], apres = Math.min(...r.v.slice(Math.floor(12 / 0.05))); txt += `<br>Rafale : creux de ${fr(avant - apres, 1)} km/h`; }
+          else txt += ` · erreur finale ${fr(fin - etat.v1, 1)} km/h`;
+          return txt;
+        },
+      },
+      {
+        id: "plan", titre: "En course : plan de vitesse calculé par le pilote", live: true, hauteur: 260,
+        aide: "Devant la voiture, jusqu'à la portée des capteurs : limite imposée par les virages (rouge) et plan de vitesse qui tient compte du freinage (bleu). La ligne grise est la vitesse actuelle.",
+        dessiner: ([c], { X }) => {
+          const e = X.etat(), v = X.voiture();
+          if (!e.plan || !e.capteurs) return tracer(c, { series: [] });
+          const s = e.capteurs.points.map((q) => q.s);
+          tracer(c, { series: [
+            { x: s, y: Array.from(e.plan.vlim, (u) => u * 3.6), couleur: COULEURS.rouge, libelle: "limite des virages", tirets: true },
+            { x: s, y: Array.from(e.plan.vperm, (u) => u * 3.6), couleur: COULEURS.bleu, libelle: "plan avec freinage" },
+          ], lignesY: [{ y: v.v * 3.6, libelle: "vitesse actuelle", couleur: COULEURS.gris }], ymin: 0, xlabel: "distance devant la voiture (m)", ylabel: "km/h" });
+        },
+      },
+      {
+        id: "v-live", titre: "En course : vitesse et commandes", live: true, canvases: 2, hauteur: 190,
+        aide: "20 dernières secondes.",
+        dessiner: ([c1, c2], { X }) => {
+          oscillo(c1, X.trace(), { duree: 20, ylabel: "km/h", courbes: [
+            { cle: "vref", libelle: "vitesse prévue", couleur: COULEURS.gris, k: 3.6, tirets: true }, { cle: "v", libelle: "vitesse", couleur: COULEURS.bleu, k: 3.6 }] });
+          oscillo(c2, X.trace(), { duree: 20, ymin: 0, ymax: 1.05, ylabel: "commande", courbes: [
+            { cle: "gaz", libelle: "accélérateur", couleur: COULEURS.vert }, { cle: "frein", libelle: "frein", couleur: COULEURS.rouge }] });
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- freinage
+  {
+    id: "freinage", titre: "Freinage", court: "Freinage", sections: ["freinage"],
+    resume: "Freiner coûte de la chaleur : l'ingénieur doit planifier le freinage assez tôt pour tenir compte de l'adhérence, sans surchauffer ni user les disques.",
+    notions: [
+      "<b>Distance de freinage</b> : d = ∫ v dv / a. L'appui aérodynamique rend la décélération possible plus forte à grande vitesse.",
+      "<b>Anticipation</b> : freiner plus tôt donne une marge de sécurité, mais rallonge la durée de freinage (temps perdu).",
+      "<b>Échauffement</b> : toute l'énergie cinétique perdue chauffe les disques. Au-delà de la température de ménagement, le pilote freine plus tôt et moins fort : une règle de prévention.",
+    ],
+    experiences: [
+      "Mettez le freinage planifié à 1,05 : à quels virages la marge devient-elle négative (courbe rouge au-dessus de la verte) ?",
+      "Observez la température des freins sur un tour complet, puis baissez le seuil de ménagement à 600 °C.",
+    ],
+    figures: [
+      {
+        id: "dist", titre: "Distance pour ralentir jusqu'à 60 km/h", labo: true, hauteur: 250,
+        aide: "Comparaison du plan de freinage du pilote et de la capacité réelle de la voiture (adhérence de la piste et masse de la page « Perturbations »).",
+        dessiner: ([c], { p }) => {
+          const vf = 60 / 3.6, vs = [], plan = [], ant = [], reel = [];
+          const mR = 1 + p.pert_masse / 100;
+          const decPlan = (v) => decelerationDispo(v, 0, p, p.prudence, 0);
+          const decReel = (v) => {
+            const mu = muReel(p), adh = mu * (G + appuiReel(mR) * v * v);
+            const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / (CONSTANTES.masse * mR);
+            return Math.min(CONSTANTES.freinMax / (CONSTANTES.masse * mR), adh) + trainee;
+          };
+          const dist = (v0, f) => { let d = 0, v = vf; const dv = 0.5; while (v < v0) { d += v * dv / f(v + dv / 2); v += dv; } return d; };
+          for (let k = 100; k <= 330; k += 10) { vs.push(k); const v0 = k / 3.6; plan.push(dist(v0, decPlan)); ant.push(dist(v0, decPlan) + p.frein_anticip); reel.push(dist(v0, decReel)); }
+          tracer(c, { series: [
+            { x: vs, y: plan, couleur: COULEURS.bleu, libelle: "plan du pilote", tirets: true },
+            { x: vs, y: ant, couleur: COULEURS.bleu, libelle: "avec anticipation" },
+            { x: vs, y: reel, couleur: COULEURS.rouge, libelle: "capacité réelle" },
+          ], xlabel: "vitesse initiale (km/h)", ylabel: "distance (m)" });
+          const i = vs.indexOf(250);
+          return `À 250 km/h : le pilote prévoit ${fr(plan[i], 0)} m (${fr(ant[i], 0)} m avec l'anticipation) ; la voiture a besoin de ${fr(reel[i], 0)} m.` +
+            (ant[i] < reel[i] ? ' <b class="alerte">Marge négative : la voiture arrivera trop vite au virage.</b>' : "");
+        },
+      },
+      {
+        id: "tfrein", titre: "En course : température des freins", live: true,
+        aide: "60 dernières secondes. Au-dessus du seuil, le pilote ménage les freins.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 60, ymin: 0, ymax: 1100, ylabel: "°C", courbes: [{ cle: "tempFrein", libelle: "température des disques", couleur: COULEURS.orange }],
+          lignesY: [{ y: X.voiture().P.frein_tmenager, libelle: "seuil de ménagement", couleur: COULEURS.rouge }] }),
+      },
+      {
+        id: "decel", titre: "En course : frein et décélération", live: true, canvases: 2, hauteur: 170,
+        aide: "20 dernières secondes.",
+        dessiner: ([c1, c2], { X }) => {
+          oscillo(c1, X.trace(), { duree: 20, ymin: 0, ymax: 1.05, ylabel: "frein", courbes: [{ cle: "frein", libelle: "pédale de frein", couleur: COULEURS.rouge }] });
+          oscillo(c2, X.trace(), { duree: 20, ylabel: "m/s²", courbes: [{ cle: "accLong", libelle: "accélération longitudinale", couleur: COULEURS.bleu }] });
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- pneus et stands
+  {
+    id: "pneus", titre: "Pneus et arrêts aux stands", court: "Pneus", sections: ["pneus"],
+    resume: "Les pneus s'usent et perdent leur adhérence : l'ingénieur règle quand les changer. C'est un problème d'optimisation sous contrainte.",
+    notions: [
+      "<b>Gommes</b> : plus tendre, plus d'adhérence mais plus d'usure. L'adhérence décroît avec l'usure, de plus en plus vite au-delà de 85 %.",
+      "<b>Règle d'arrêt</b> : un arrêt coûte du temps (ralentissement dans la voie des stands + immobilisation) mais restaure l'adhérence. Il faut le déclencher avant que la perte de vitesse en piste dépasse le temps perdu.",
+      "<b>Condition de déclenchement</b> : seuil d'usure ou tour programmé ; l'arrêt a lieu à la fin du tour en cours.",
+    ],
+    experiences: [
+      "Sur 20 tours, comparez : tendres au départ avec arrêt à 60 %, et durs sans arrêt (page « Essais » pour comparer).",
+      "Augmentez la durée d'arrêt à 6 s : l'arrêt reste-t-il intéressant ?",
+    ],
+    figures: [
+      {
+        id: "adh", titre: "Adhérence des gommes selon l'usure", labo: true,
+        aide: "Adhérence (en g par g de poids apparent) en fonction de l'usure, pour chaque gomme.",
+        dessiner: ([c], { p }) => {
+          const w = [], mk = (g) => w.map((u) => GOMMES[g].mu * Voiture.adherenceUsure(u / 100));
+          for (let u = 0; u <= 100; u += 2) w.push(u);
+          tracer(c, { series: [
+            { x: w, y: mk("tendre"), couleur: GOMMES.tendre.couleur, libelle: "tendre" },
+            { x: w, y: mk("moyen"), couleur: "#d9a400", libelle: "moyen" },
+            { x: w, y: mk("dur"), couleur: COULEURS.gris, libelle: "dur" },
+          ], xlabel: "usure (%)", ylabel: "adhérence (g)", ymin: 0.8,
+          lignesX: [{ x: p.arret_usure, libelle: "arrêt", couleur: COULEURS.rouge }, { x: p.eco_seuil, libelle: "économie", couleur: COULEURS.orange }] });
+          return `Gomme de départ : ${NOM_GOMME[p.pneu_depart]} · le pilote suppose ${fr(p.mu_sup, 2)} g, quelle que soit l'usure.`;
+        },
+      },
+      {
+        id: "usure", titre: "En course : usure des pneus tour après tour", live: true,
+        aide: "Usure en fin de tour (points) ; le dernier point est l'usure actuelle. Le seuil d'arrêt est en rouge.",
+        dessiner: ([c], { X }) => {
+          const co = X.course(), v = X.voiture();
+          const x = co.tours.map((t) => t.numero), y = co.tours.map((t) => t.usurePneu * 100);
+          x.push(co.etats[0].tourCourant - 1 + (co.etats[0].distTour / X.piste.L)); y.push(v.usurePneu * 100);
+          tracer(c, { series: [{ x, y, couleur: COULEURS.bleu, marques: true, libelle: "usure" }], ymin: 0, ymax: 100, xmin: 0, xmax: Math.max(co.nbTours, 2), xlabel: "tours", ylabel: "usure (%)",
+            lignesY: [{ y: v.P.arret_usure, libelle: "seuil d'arrêt", couleur: COULEURS.rouge }] });
+        },
+      },
+      {
+        id: "arrets", titre: "Arrêts aux stands effectués", live: true, html: true,
+        dessiner: ([el], { X }) => {
+          const a = X.etat().arrets;
+          el.innerHTML = a.length
+            ? `<table class="tableau"><thead><tr><th>Tour</th><th>Motif</th><th>Avant</th><th>Après</th></tr></thead><tbody>${a.map((r) => `<tr><td>${r.tour}</td><td style="text-align:left">${r.motif}</td><td>${NOM_GOMME[r.avant]} ${Math.round(r.usure * 100)} %</td><td>${NOM_GOMME[r.apres]}</td></tr>`).join("")}</tbody></table>`
+            : '<p class="vide">Aucun arrêt pour l\'instant.</p>';
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- tactique
+  {
+    id: "tactique", titre: "Tactique de course", court: "Tactique", sections: ["tactique"],
+    resume: "Des règles « si… alors… » modifient le comportement selon l'état de la voiture et de la course : le niveau le plus haut de la programmation.",
+    notions: [
+      "<b>Système à événements</b> : contrairement aux asservissements (continus), les règles évaluent des conditions (seuil d'usure, tours restants) et changent un paramètre : ici la <i>prudence</i>, c'est-à-dire la fraction d'adhérence que la voiture accepte de solliciter.",
+      "<b>Hystérésis et priorités</b> : les règles se cumulent (économie puis attaque finale). Veillez aux cas où deux règles se contredisent.",
+    ],
+    experiences: [
+      "Programmez une attaque sur les 3 derniers tours avec un supplément de 0,08 : le gain compense-t-il l'usure ?",
+      "Économisez les pneus dès 30 % d'usure avec une réduction de 0,1 : quel effet sur le temps moyen ?",
+    ],
+    figures: [
+      { id: "regles", titre: "Règles et état courant", live: true, html: true, dessiner: ([el], { X }) => { el.innerHTML = tableRegles(X); } },
+      {
+        id: "prud", titre: "Prudence effective en fin de tour", live: true,
+        aide: "Fraction d'adhérence que la voiture accepte de solliciter, selon le tour.",
+        dessiner: ([c], { X }) => {
+          const co = X.course(), v = X.voiture();
+          const x = co.tours.map((t) => t.numero), y = co.tours.map((t) => t.prudence);
+          tracer(c, { series: [{ x, y, couleur: COULEURS.violet, marques: true, escalier: false, libelle: "prudence" }], ymin: 0.6, ymax: 1.1, xmin: 0, xmax: Math.max(co.nbTours, 2), xlabel: "tours", ylabel: "prudence",
+            lignesY: [{ y: v.P.prudence, libelle: "réglage de base", couleur: COULEURS.gris }] });
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- conditions
+  {
+    id: "conditions", titre: "Épreuve et perturbations", court: "Perturbations", sections: ["epreuve", "pert_capteurs", "pert_milieu", "pert_voiture"],
+    resume: "L'ingénieur ne choisit pas les conditions de course : il doit rendre le pilote robuste. Cette page fixe les perturbations qui s'appliquent en course.",
+    notions: [
+      "<b>Perturbation</b> : toute influence extérieure qui éloigne le comportement du modèle (bruit, défaut d'étalonnage, retard, vent, adhérence variable, masse). Un bon asservissement la <b>rejette</b>.",
+      "<b>Robustesse</b> : un réglage optimal sur piste sèche peut être mauvais dès que les conditions changent. On cherche des gains qui conviennent à toute la plage de perturbations attendue.",
+      "<b>Reproductibilité</b> : la graine fixe tous les tirages au sort. Avec la même graine, deux réglages subissent exactement les mêmes perturbations : leur comparaison est équitable.",
+      "<b>Retard</b> : il ajoute un déphasage qui peut rendre instable une boucle bien réglée sans retard.",
+    ],
+    experiences: [
+      "Mesurez la robustesse : tour avec bruit 0,3 m ; puis activez le lissage 3 (page « Capteurs »).",
+      "Un retard de 100 ms avec les réglages par défaut : que se passe-t-il à Sainte-Dévote ? Comment adapter Kp et Kd ?",
+      "Une zone glissante de 50 % dans la chicane : le pilote la voit-il venir ? Que faudrait-il programmer ?",
+    ],
+    figures: [
+      {
+        id: "zone", titre: "Plan : zone glissante", labo: true, hauteur: 300,
+        aide: "Portion de la piste où l'adhérence est réduite (en rouge), à partir de la ligne de départ (carré noir).",
+        dessiner: ([c], { p, X }) => { dessinerZone(c, X, p); },
+      },
+      {
+        id: "adh-live", titre: "En course : adhérence et vent subis", live: true, canvases: 2, hauteur: 170,
+        aide: "60 dernières secondes : adhérence totale des pneus (usure, perturbations) et vent de face.",
+        dessiner: ([c1, c2], { X }) => {
+          oscillo(c1, X.trace(), { duree: 60, ymin: 0.4, ymax: 1.1, ylabel: "adhérence relative", courbes: [{ cle: "gripTotal", libelle: "adhérence (1 = pneus neufs, piste sèche)", couleur: COULEURS.vert }] });
+          oscillo(c2, X.trace(), { duree: 60, ylabel: "m/s", courbes: [{ cle: "vent", libelle: "vent de face (+) ou arrière (−)", couleur: COULEURS.violet }] });
+        },
+      },
+      { id: "actives", titre: "Perturbations en vigueur dans la course", live: true, html: true, dessiner: ([el], { X }) => { el.innerHTML = listePerturbations(X); } },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- essais
+  {
+    id: "essais", titre: "Essais : comparer les réglages", court: "Essais", sections: [],
+    resume: "Chaque course terminée est conservée avec ses réglages et ses perturbations : régler, essayer, comparer.",
+    html: () => '<div id="essais-contenu"></div>',
+  },
+];
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Schéma-bloc
+// ----------------------------------------------------------------------------------------------------------------------------------
+const ARCHITECTURE = `
+<div class="deux-col arch">
+<div>
+<h3>Le pilote automatique, vu comme un système bouclé</h3>
+<svg class="schema" viewBox="0 0 940 480" role="img" aria-label="Schéma-bloc du pilote automatique">
+  <defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <g class="liens">
+    <path d="M120,185 H150"/><path d="M270,185 H300"/>
+    <path d="M430,185 H455 V105 H480"/><path d="M430,185 H455 V265 H480"/>
+    <path d="M610,105 H640"/><path d="M770,105 H800 V175 H820"/>
+    <path d="M610,265 H640"/><path d="M770,265 H800 V215 H820"/>
+    <path d="M880,250 V430 H210 V217"/>
+    <path d="M545,385 V295"/>
+  </g>
+  <g class="blocs">
+    <a href="#architecture"><rect x="20" y="155" width="100" height="60" rx="8" class="env"/><text x="70" y="180">Piste</text><text x="70" y="198" class="pt">bords, courbes</text></a>
+    <a href="#capteurs"><rect x="150" y="155" width="120" height="60" rx="8"/><text x="210" y="180">Capteurs</text><text x="210" y="198" class="pt">bords de piste</text></a>
+    <a href="#capteurs"><rect x="300" y="155" width="130" height="60" rx="8"/><text x="365" y="180">Traitement</text><text x="365" y="198" class="pt">lissage, courbure</text></a>
+    <a href="#direction"><rect x="480" y="75" width="130" height="60" rx="8"/><text x="545" y="100">Visée</text><text x="545" y="118" class="pt">angle de volant</text></a>
+    <a href="#direction"><rect x="640" y="75" width="130" height="60" rx="8"/><text x="705" y="100">Colonne</text><text x="705" y="118" class="pt">asservissement</text></a>
+    <a href="#vitesse"><rect x="480" y="235" width="130" height="60" rx="8"/><text x="545" y="260">Plan de vitesse</text><text x="545" y="278" class="pt">virages, freinage</text></a>
+    <a href="#vitesse"><rect x="640" y="235" width="130" height="60" rx="8"/><text x="705" y="260">Régulateur PI</text><text x="705" y="278" class="pt">gaz, frein</text></a>
+    <a href="#tactique"><rect x="480" y="385" width="130" height="60" rx="8"/><text x="545" y="410">Règles</text><text x="545" y="428" class="pt">tactique, stands</text></a>
+    <a href="#freinage"><rect x="640" y="305" width="130" height="44" rx="8" class="sec"/><text x="705" y="332">Freinage (réglage)</text></a>
+    <a href="#pneus"><rect x="640" y="385" width="130" height="44" rx="8" class="sec"/><text x="705" y="412">Pneus, stands</text></a>
+    <rect x="820" y="150" width="120" height="100" rx="8" class="env"/><text x="880" y="190">Voiture</text><text x="880" y="208" class="pt">mécanique,</text><text x="880" y="224" class="pt">pneus, freins</text>
+  </g>
+  <g class="perturbations">
+    <a href="#conditions"><g><rect x="140" y="85" width="140" height="44" rx="14"/><text x="210" y="104">⚡ bruit, décalage</text><text x="210" y="120">pertes de mesure</text></g><path d="M210,129 V153"/></a>
+    <a href="#conditions"><g><rect x="760" y="20" width="150" height="30" rx="14"/><text x="835" y="40">⚡ bosses, couple</text></g><path d="M740,50 V73"/></a>
+    <a href="#conditions"><g><rect x="796" y="285" width="130" height="44" rx="14"/><text x="861" y="304">⚡ retard</text><text x="861" y="320">de la commande</text></g><path d="M861,285 V252"/></a>
+    <a href="#conditions"><g><rect x="790" y="360" width="150" height="44" rx="14"/><text x="865" y="379">⚡ adhérence, vent</text><text x="865" y="395">masse</text></g><path d="M880,360 V252"/></a>
+  </g>
+  <text x="400" y="455" class="pt" text-anchor="middle">position et vitesse de la voiture : boucle fermée</text>
+</svg>
+<p class="legende-schema"><i class="env"></i> milieu et mécanique &nbsp; <i class="pilote"></i> blocs du pilote (programmables) &nbsp; <i class="pert"></i> perturbations</p>
+</div>
+<div>
+<h3>Votre rôle d'ingénieur de course</h3>
+<ol>
+  <li><b>Modéliser</b> : ce que la voiture peut faire (adhérence, freinage) et ce que le pilote en suppose (page « Vitesse »).</li>
+  <li><b>Régler les boucles</b> : direction (page « Direction ») et vitesse (page « Vitesse ») ; on lit la réponse en laboratoire avant d'aller en piste.</li>
+  <li><b>Programmer la décision</b> : trajectoire, freinage, pneus, tactique.</li>
+  <li><b>Mettre à l'épreuve</b> : appliquer des perturbations (page « Perturbations ») et vérifier la robustesse.</li>
+  <li><b>Comparer</b> : chaque course est conservée (page « Essais »).</li>
+</ol>
+<h3>Vocabulaire</h3>
+<dl class="glossaire">
+  <dt>Consigne</dt><dd>Valeur que le système doit atteindre (angle de volant, vitesse).</dd>
+  <dt>Erreur</dt><dd>Écart entre la consigne et la mesure : c'est ce que le régulateur cherche à annuler.</dd>
+  <dt>Boucle fermée</dt><dd>La commande dépend de la mesure du résultat. Elle rejette les perturbations, au risque d'instabilité.</dd>
+  <dt>Dépassement, temps de réponse</dt><dd>Qualité d'une réponse à un échelon de consigne.</dd>
+  <dt>Erreur statique</dt><dd>Écart qui subsiste en régime établi ; l'action intégrale l'annule.</dd>
+  <dt>Saturation</dt><dd>Limite physique d'un actionneur (vitesse de braquage, accélérateur 0-1).</dd>
+  <dt>Retard</dt><dd>Délai entre mesure et action ; réduit la marge de stabilité.</dd>
+  <dt>Robustesse</dt><dd>Aptitude à bien fonctionner malgré les perturbations et les erreurs de modèle.</dd>
+</dl>
+</div>
+</div>`;
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Figures personnalisées
+// ----------------------------------------------------------------------------------------------------------------------------------
+function dessinerRadar(canvas, X) {
+  const { g, w, h } = preparer(canvas);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = css("--surface"); g.fillRect(0, 0, w, h);
+  const e = X.etat(), v = X.voiture();
+  if (!e.capteurs) return;
+  const mes = e.capteurs.points;
+  const vrai = mesurerBords(X.piste, v, { ...v.P, pert_bruit: 0, pert_biais: 0 }).points;
+  const prof = Math.min(mes[mes.length - 1].s, 150);
+  const k = (h - 36) / prof;
+  const O = (fx, fy) => [w / 2 + fy * k, h - 18 - fx * k];
+  g.font = "11px system-ui, sans-serif"; g.strokeStyle = css("--bord"); g.fillStyle = css("--texte-2");
+  for (let d = 20; d <= prof; d += 20) { const [, y] = O(d, 0); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(`${d} m`, 4, y - 3); }
+  const ligne = (liste, cle, couleur, ep, points) => {
+    g.strokeStyle = couleur; g.lineWidth = ep; g.beginPath();
+    let premier = true;
+    for (const q of liste) { if (q.s > prof) break; const [x, y] = O(q[cle + "x"], q[cle + "y"]); premier ? g.moveTo(x, y) : g.lineTo(x, y); premier = false; }
+    g.stroke();
+    if (points) {
+      g.fillStyle = couleur;
+      for (const q of liste) { if (q.s > prof) break; const [x, y] = O(q[cle + "x"], q[cle + "y"]); g.beginPath(); g.arc(x, y, 2.6, 0, 7); g.fill(); }
+    }
+  };
+  ligne(vrai, "g", css("--texte-3"), 5, false); ligne(vrai, "d", css("--texte-3"), 5, false);
+  ligne(mes, "g", COULEURS.bleu, 1.5, true); ligne(mes, "d", COULEURS.orange, 1.5, true);
+  if (e.commande?.visee) { const [x, y] = O(e.commande.visee.x, e.commande.visee.y); g.fillStyle = COULEURS.vert; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.strokeStyle = COULEURS.vert; g.lineWidth = 1; g.beginPath(); g.moveTo(w / 2, h - 18); g.lineTo(x, y); g.stroke(); }
+  g.fillStyle = COULEURS.rouge; g.fillRect(w / 2 - 5, h - 36, 10, 24);
+  // erreur de mesure moyenne
+  let somme = 0, n = 0;
+  for (let i = 0; i < mes.length && i < vrai.length; i++) for (const c of ["gx", "gy", "dx", "dy"]) { somme += (mes[i][c] - vrai[i][c]) ** 2; n++; }
+  g.fillStyle = css("--texte-2");
+  g.fillText(`${mes.length} mesures par bord · erreur quadratique moyenne ${fr(Math.sqrt(somme / n), 2)} m${e.perdu ? " · MESURE PERDUE" : ""}`, 6, 14);
+}
+
+function dessinerCourbure(canvas, X) {
+  const e = X.etat(), v = X.voiture();
+  if (!e.capteurs || !e.plan) return tracer(canvas, { series: [] });
+  const mes = e.capteurs.points;
+  const vrai = milieuEtCourbure(mesurerBords(X.piste, v, { ...v.P, pert_bruit: 0, pert_biais: 0 }).points, 0).kap;
+  const s = mes.map((q) => q.s);
+  const lim = (a) => Array.from(a, (u) => Math.max(-80, Math.min(80, u * 1000)));
+  tracer(canvas, { series: [
+    { x: s, y: lim(vrai), couleur: COULEURS.gris, libelle: "vraie courbure", epaisseur: 3 },
+    { x: s, y: lim(e.plan.kap), couleur: COULEURS.bleu, libelle: "courbure estimée par le pilote" },
+  ], ymin: -80, ymax: 80, xlabel: "distance devant la voiture (m)", ylabel: "courbure (10⁻³ m⁻¹)" });
+}
+
+function dessinerZone(canvas, X, p) {
+  const { g, w, h } = preparer(canvas);
+  g.clearRect(0, 0, w, h); g.fillStyle = css("--surface"); g.fillRect(0, 0, w, h);
+  const pi = X.piste;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < pi.n; i++) { x0 = Math.min(x0, pi.x[i]); x1 = Math.max(x1, pi.x[i]); y0 = Math.min(y0, pi.y[i]); y1 = Math.max(y1, pi.y[i]); }
+  const e = Math.min((w - 24) / (x1 - x0), (h - 24) / (y1 - y0));
+  const ox = (w - (x1 - x0) * e) / 2, oy = (h - (y1 - y0) * e) / 2;
+  const T = (i) => [ox + (pi.x[i % pi.n] - x0) * e, h - oy - (pi.y[i % pi.n] - y0) * e];
+  g.lineJoin = "round"; g.lineCap = "round";
+  g.strokeStyle = css("--texte-3"); g.lineWidth = 5; g.beginPath();
+  for (let i = 0; i <= pi.n; i++) { const [x, y] = T(i); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.stroke();
+  if (p.pert_zone_perte > 0) {
+    g.strokeStyle = COULEURS.rouge; g.lineWidth = 7; g.beginPath();
+    const i0 = Math.floor(p.pert_zone_s / pi.pas), i1 = Math.ceil((p.pert_zone_s + p.pert_zone_long) / pi.pas);
+    for (let i = i0; i <= i1; i++) { const [x, y] = T(i); i === i0 ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.stroke();
+  }
+  const [lx, ly] = T(0);
+  g.fillStyle = "#111"; g.fillRect(lx - 5, ly - 5, 10, 10);
+  g.fillStyle = css("--texte-2"); g.font = "11px system-ui, sans-serif";
+  for (const vi of pi.virages) { const [x, y] = T(Math.round((vi.debut + vi.fin) / 2 / pi.pas)); g.fillText(vi.nom, x + 6, y - 4); }
+}
+
+function tableRegles(X) {
+  const v = X.voiture(), e = X.etat(), P = v.P;
+  const restants = X.course().nbTours - e.tourCourant + 1;
+  const etat = (actif, txt) => `<span class="pastille-etat ${actif ? "on" : ""}"></span>${txt}`;
+  const lignes = [
+    ["Économie des pneus", `usure ≥ ${P.eco_seuil} %`, `prudence − ${fr(P.eco_reduc, 2)}`, etat(P.eco_seuil > 0 && v.usurePneu * 100 >= P.eco_seuil, `usure ${Math.round(v.usurePneu * 100)} %`)],
+    ["Attaque finale", `${P.attaque_tours || "—"} derniers tours`, `prudence + ${fr(P.attaque_bonus, 2)}`, etat(P.attaque_tours > 0 && restants <= P.attaque_tours, `${restants} tour(s) à courir`)],
+    ["Suivi d'une voiture", `à moins de ${P.ecart_devant} m`, "limite la vitesse", etat(!!v.mesure?.voisines?.devant, v.mesure?.voisines?.devant ? `${Math.round(v.mesure.voisines.devant.ecart)} m devant` : "personne devant")],
+    ["Arrêt : usure", `usure ≥ ${P.arret_usure} %`, "arrêt à la fin du tour", etat(e.arretPhase !== "aucune" && /usure/.test(e.arretMotif), e.arretPhase === "aucune" ? "en attente" : e.arretPhase)],
+    ["Arrêt programmé", P.arret_tour ? `tour ${P.arret_tour}` : "aucun", "arrêt à la fin du tour", etat(e.arretPhase !== "aucune" && /programmé/.test(e.arretMotif), P.arret_tour ? `tour en cours : ${e.tourCourant}` : "—")],
+  ];
+  return `<table class="tableau regles"><thead><tr><th>Règle</th><th>Condition</th><th>Effet</th><th>État</th></tr></thead><tbody>${lignes.map((l) => `<tr>${l.map((c) => `<td style="text-align:left">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>` +
+    `<p class="lecture">Prudence effective : <b>${fr(e.prudence, 2)}</b> (réglage de base ${fr(P.prudence, 2)}). Réglages enregistrés, en vigueur dans la course.</p>`;
+}
+
+function listePerturbations(X) {
+  const v = X.voiture(), P = v.P;
+  const defauts = X.defauts, items = [];
+  for (const d of X.schema.parametres) {
+    if (!/^pert_/.test(d.cle) || d.cle === "pert_graine") continue;
+    if (P[d.cle] !== defauts[d.cle]) items.push(`<li><b>${d.libelle}</b> : ${fr(P[d.cle], d.pas < 1 ? 2 : 0)} ${d.unite}</li>`);
+  }
+  return `<p>Graine du hasard : ${P.pert_graine}</p>` + (items.length ? `<ul>${items.join("")}</ul>` : '<p class="vide">Aucune perturbation : conditions idéales.</p>');
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Essais : historique des courses terminées
+// ----------------------------------------------------------------------------------------------------------------------------------
+const CLE_ESSAIS = "circuitauto.essais";
+const lireEssais = () => { try { return JSON.parse(localStorage.getItem(CLE_ESSAIS)) || []; } catch { return []; } };
+const ecrireEssais = (l) => { try { localStorage.setItem(CLE_ESSAIS, JSON.stringify(l.slice(-40))); } catch { /* stockage plein ou refusé */ } };
+
+export function enregistrerEssai(course) {
+  const r = course.resume();
+  if (!r.tours.length) return;
+  const temps = r.tours.filter((t) => !t.arret && !t.depart).map((t) => t.temps);
+  const moyen = temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : r.tours.reduce((a, t) => a + t.temps, 0) / r.tours.length;
+  const l = lireEssais();
+  l.push({
+    date: new Date().toISOString(), reglages: { ...course.params },
+    meilleur: r.meilleur?.temps ?? null, moyen, total: r.t, tours: r.tours.length, vmax: r.vmax * 3.6, contacts: r.contacts, remises: r.remises,
+    usurePneu: r.usurePneu, usureFrein: r.usureFrein, arrets: r.arrets.length,
+  });
+  ecrireEssais(l);
+}
+
+function rendreEssais(X, conteneur) {
+  const l = lireEssais();
+  const nom = (cle) => X.schema.parametres.find((p) => p.cle === cle);
+  const diff = (e) => {
+    const out = [];
+    for (const [k, v] of Object.entries(e.reglages)) {
+      if (v !== X.defauts[k] && nom(k)) out.push(`${nom(k).libelle} ${typeof v === "number" ? fr(v, v % 1 ? 2 : 0) : v}`);
+    }
+    return out.length ? out.join(" · ") : "réglages par défaut";
+  };
+  const fmt = (t) => (t == null ? "—" : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`);
+  if (!l.length) { conteneur.innerHTML = '<p class="vide">Aucune course terminée pour l\'instant. Lancez une course (page « Course », vitesse × 20 pour aller plus vite) : son résultat apparaîtra ici.</p>'; return; }
+  const meilleur = Math.min(...l.map((e) => e.moyen));
+  conteneur.innerHTML = `<div class="defile"><table class="tableau essais"><thead><tr><th>#</th><th>Date</th><th>Tours</th><th>Meilleur</th><th>Moyen</th><th>Vmax</th><th>Contacts</th><th>Pneus</th><th>Arrêts</th><th>Réglages différents du défaut</th><th></th></tr></thead><tbody>` +
+    l.map((e, i) => `<tr class="${e.moyen === meilleur ? "meilleur" : ""}"><td>${i + 1}</td><td>${new Date(e.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</td><td>${e.tours}</td><td>${fmt(e.meilleur)}</td><td>${fmt(e.moyen)}</td><td>${Math.round(e.vmax)}</td><td>${e.contacts}</td><td>${Math.round(e.usurePneu * 100)} %</td><td>${e.arrets}</td><td style="text-align:left;white-space:normal">${diff(e)}</td><td><button type="button" data-recharger="${i}">Recharger</button></td></tr>`).join("") +
+    `</tbody></table></div><div class="boutons"><button type="button" id="b-vider-essais">Effacer l'historique</button></div>`;
+  conteneur.querySelectorAll("[data-recharger]").forEach((b) => b.addEventListener("click", () => { reglages.charger(l[+b.dataset.recharger].reglages); }));
+  conteneur.querySelector("#b-vider-essais").addEventListener("click", () => { ecrireEssais([]); rendreEssais(X, conteneur); });
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Construction et rafraîchissement
+// ----------------------------------------------------------------------------------------------------------------------------------
+let contexte, actives = null;
+const figures = [];            // { def, page, el, canvases, lecture, etat }
+
+function creerFigure(def, pageId) {
+  const el = document.createElement("figure");
+  el.className = "figure";
+  const etat = {};
+  let corps = `<figcaption><b>${def.titre}</b>${def.live ? ' <span class="badge">en direct</span>' : ""}${def.aide ? `<span class="aide-fig">${def.aide}</span>` : ""}</figcaption>`;
+  if (def.controles) {
+    corps += '<div class="controles">' + def.controles.map((c) => {
+      etat[c.id] = c.defaut;
+      return c.type === "check"
+        ? `<label class="ctl"><input type="checkbox" data-ctl="${c.id}"${c.defaut ? " checked" : ""}> ${c.libelle}</label>`
+        : `<label class="ctl">${c.libelle} <input type="range" data-ctl="${c.id}" min="${c.min}" max="${c.max}" step="${c.pas}" value="${c.defaut}"><output>${c.defaut}</output> ${c.unite}</label>`;
+    }).join("") + "</div>";
+  }
+  const n = def.canvases || 1;
+  if (def.html) corps += '<div class="fig-html"></div>';
+  else for (let i = 0; i < n; i++) corps += `<canvas class="fig" style="height:${def.hauteur || 220}px"></canvas>`;
+  corps += '<p class="lecture"></p>';
+  el.innerHTML = corps;
+  const f = { def, page: pageId, el, etat, lecture: el.querySelector(".lecture"), canvases: def.html ? [el.querySelector(".fig-html")] : [...el.querySelectorAll("canvas")] };
+  el.querySelectorAll("[data-ctl]").forEach((inp) => inp.addEventListener("input", () => {
+    etat[inp.dataset.ctl] = inp.type === "checkbox" ? inp.checked : Number(inp.value);
+    const o = inp.parentElement.querySelector("output"); if (o) o.textContent = inp.value;
+    dessiner(f);
+  }));
+  figures.push(f);
+  return f;
+}
+
+function dessiner(f) {
+  try {
+    const txt = f.def.dessiner(f.canvases, { X: contexte, p: P(), etat: f.etat });
+    if (typeof txt === "string") f.lecture.innerHTML = txt; else if (!f.def.html) f.lecture.innerHTML = "";
+  } catch (err) { console.error(err); f.lecture.textContent = "Erreur d'affichage : " + err.message; }
+}
+
+export function construire(X, { conteneur, nav }) {
+  contexte = X;
+  for (const page of PAGES) {
+    const bouton = document.createElement("button");
+    bouton.type = "button"; bouton.role = "tab"; bouton.dataset.page = page.id; bouton.innerHTML = `${page.court}<i class="pt-modif" hidden title="Réglages modifiés sur cette page"></i>`;
+    bouton.addEventListener("click", () => { location.hash = page.id; });
+    nav.appendChild(bouton);
+    if (page.id === "course") continue;
+    const sec = document.createElement("section");
+    sec.className = "page-etude"; sec.id = `page-${page.id}`; sec.hidden = true;
+    sec.innerHTML = `<div class="entete"><h2>${page.titre}</h2><p class="resume">${page.resume}</p></div>`;
+    if (page.html) {
+      const d = document.createElement("div"); d.className = "libre"; d.innerHTML = page.html(); sec.appendChild(d);
+    } else {
+      const principe = document.createElement("details");
+      principe.className = "principe"; principe.open = true;
+      principe.innerHTML = `<summary>Principe et expériences à faire</summary><div class="deux-col"><div><h3>À retenir</h3><ul>${page.notions.map((n) => `<li>${n}</li>`).join("")}</ul></div><div><h3>À essayer</h3><ul>${page.experiences.map((n) => `<li>${n}</li>`).join("")}</ul></div></div>`;
+      sec.appendChild(principe);
+    }
+    if (page.sections?.length || page.figures) {
+      const corps = document.createElement("div"); corps.className = "corps";
+      const g = document.createElement("div"); g.className = "colonne-reglages";
+      if (page.sections?.length) {
+        for (const id of page.sections) g.appendChild(reglages.section(id));
+        const b = document.createElement("button"); b.type = "button"; b.className = "defauts"; b.textContent = "Valeurs par défaut de cette page";
+        b.addEventListener("click", () => reglages.defauts(page.sections));
+        g.appendChild(b);
+      }
+      const d = document.createElement("div"); d.className = "colonne-figures";
+      for (const fd of page.figures || []) d.appendChild(creerFigure(fd, page.id).el);
+      if (page.sections?.length) corps.appendChild(g);
+      corps.appendChild(d);
+      corps.classList.toggle("sans-reglages", !page.sections?.length);
+      sec.appendChild(corps);
+    }
+    conteneur.appendChild(sec);
+  }
+  X.defauts = Object.fromEntries(X.schema.parametres.map((p) => [p.cle, p.defaut]));
+  reglages.surChangement(() => {
+    const mod = reglages.pagesModifiees();
+    nav.querySelectorAll("button[data-page]").forEach((b) => { b.querySelector(".pt-modif").hidden = !mod.has(b.dataset.page); });
+    redessinerLabos();
+  });
+}
+
+function redessinerLabos() { for (const f of figures) if (f.page === actives && !f.def.live) dessiner(f); }
+
+// Affiche une page d'étude (les figures de laboratoire sont recalculées)
+export function activer(id) {
+  actives = id;
+  if (id === "essais") rendreEssais(contexte, document.getElementById("essais-contenu"));
+  for (const f of figures) if (f.page === id) dessiner(f);
+}
+
+// Appelé régulièrement par la boucle : met à jour les figures en direct de la page affichée
+export function actualiser() {
+  if (!actives) return;
+  for (const f of figures) if (f.page === actives && f.def.live) dessiner(f);
+}

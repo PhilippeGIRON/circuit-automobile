@@ -1,0 +1,59 @@
+# Circuit automobile
+
+Course de F1 autonome sur le circuit de Monaco, observée de façon subjective depuis la voiture. On ne conduit pas : on « programme » la voiture par des réglages.
+
+## Lancer
+
+Double-clic sur « Lancer Circuit automobile » (dans `02-PROJETS`), ou `lancer.bat`. Une fenêtre s'ouvre ; la fermer arrête l'application. Le raccourci se refait avec `raccourci/creer-raccourci.ps1`.
+
+## Ce que fait l'étape 1
+
+- Une voiture, sur le tracé de Monaco relevé sur les routes (IGN BD TOPO, environ 3 080 m, virages nommés, tunnel, dénivelé du LiDAR), dans un décor réel : terrain LiDAR HD et immeubles gris à l'emprise et à la hauteur réelles. Vue du cockpit ou de derrière.
+- Le décor est fabriqué par `python circuit/relever_monaco.py` à partir des données de l'application Carte Menton (`../carte-menton/donnees`, lues seulement). La chicane du port est ajoutée à la main (décalage de l'axe de 9 m sur 58 m après la sortie du tunnel, réglable en tête du script) ; pas de largeurs réelles de piste (10,5 m),  façades, arbres ni bateaux.
+- Le pilote automatique ne voit que ses capteurs : positions relatives des bords de piste devant la voiture, voitures devant et derrière, vitesse, usure et température des freins.
+- Réglages (onglet « Réglages de la voiture ») : asservissement de la colonne de direction, vitesse, trajectoire, freinage, pneus et arrêts aux stands, tactique, capteurs. « Enregistrer » les applique tout de suite à la course en cours.
+- Résultats : temps par tour et par secteur, vitesse maximale, vitesse moyenne, usure des pneus et des freins, température des freins, contacts, courbe de vitesse du tour, plan, vue des capteurs.
+- Touches : espace = pause, C = changer de vue.
+
+## Casque VR (étape 2)
+
+Bouton « Casque VR… » / « Entrer en VR ». Casque autonome (Quest) : ouvrir dans son navigateur l'adresse `https://<adresse du PC>:5073/` affichée dans l'onglet « À propos » (accepter l'avertissement de certificat une fois) ; casque relié au PC : `http://localhost:5072/` dans Chrome. Dans le casque : volant qui tourne avec la direction, afficheur (vitesse, rapport, tour, usure), gâchette = pause. Ambiance sonore (`static/js/son.js`, Web Audio, sans fichier son) : moteur V6 dont la hauteur suit le régime, turbo, coupure au passage des rapports, claquements en lâchant les gaz, vent et roulement selon la vitesse, crissement des pneus en virage, freins, choc contre un mur, réverbération dans le tunnel. Elle démarre en entrant en VR ; bouton « Son » pour l'avoir aussi sur l'écran du PC. L'application doit tourner sur le PC. Écrit mais pas encore essayé avec un vrai casque.
+
+## À venir
+
+Plusieurs voitures, chacune avec ses réglages.
+
+## Essais sans écran
+
+`node essais/essai_moteur.mjs 5` (5 tours) ; `node essais/essai_moteur.mjs 12 arret_usure=18` (réglage modifié).
+
+## Pages d'étude : l'ingénieur de course
+
+L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue de la voiture), puis une page par aspect de la programmation du robot, pensées pour l'enseignement de l'automatique :
+
+| Page | Contenu |
+|---|---|
+| Architecture | schéma-bloc du pilote (cliquable), rôle de l'ingénieur, vocabulaire |
+| Capteurs | portée, résolution, lissage ; ce que voient les capteurs (vrais bords et bords mesurés), courbure estimée |
+| Direction | asservissement du 2e ordre de la colonne (Kp, Kd, vitesse limite, filtre) ; réponse à un échelon, diagramme de Bode, ωn, ζ, dépassement ; visée |
+| Trajectoire | corde, ouverture, marge ; courbe de réglage et position latérale sur le tour |
+| Vitesse | plan de vitesse (adhérence supposée / réelle), régulateur PI ; réponse à un échelon sur la vraie mécanique, rejet de rafale, plan calculé en direct |
+| Freinage | distance de freinage prévue / réelle, température des freins |
+| Pneus | adhérence selon l'usure, usure tour par tour, arrêts |
+| Tactique | règles « si… alors… » et leur état |
+| Perturbations | nombre de tours, graine, bruit, décalage, retard, pertes de mesure, adhérence (perte, variation, zone glissante), vent, rafales, masse, couple sur la colonne |
+| Essais | historique des courses terminées (réglages, résultats) pour comparer ; « Recharger » remet les réglages d'un essai |
+
+Les réglages se modifient sur chaque page (curseur ou saisie), les figures de laboratoire se recalculent aussitôt ; **Enregistrer / Annuler** (barre du haut) valent pour toutes les pages et l'enregistrement s'applique à la course en cours. Les perturbations sont tirées avec une graine : mêmes perturbations à chaque essai.
+
+Code : `static/js/pages.js` (pages et figures), `reglages.js` (champs, enregistrement), `trace.js` (courbes, oscilloscopes), `moteur.js` (perturbations, `reponseColonne`, `reponseVitesse`, `Trace`).
+
+## Licence et sources des données
+
+Le code est publié sous licence MIT (fichier `LICENSE`).
+
+- Tracé, terrain et bâtiments de Monaco : dérivés de la **BD TOPO®** et du **LiDAR HD** de l'**IGN**, publiés sous Licence Ouverte (Etalab) ; source : IGN. Les fichiers `static/circuit.json`, `terrain.json`, `terrain.bin` et `batiments.json` en sont des produits dérivés (lissage, rééchantillonnage, chicane ajoutée à la main).
+- **Three.js** (`static/vendor/`) : licence MIT, voir `static/vendor/LICENSE`.
+- Simulation à but pédagogique : sans lien avec la Formule 1, l'Automobile Club de Monaco ou leurs marques.
+
+Remarques et corrections : ouvrir une « issue » ou une « pull request » sur la page du dépôt.

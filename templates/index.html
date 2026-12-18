@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circuit automobile — Grand Prix de Monaco</title>
+  <link rel="icon" href="/static/icone.ico">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="barre">
+  <img src="/static/icone.png" alt="" class="logo" width="30" height="30">
+  <h1>Circuit automobile <small>Grand Prix de Monaco · pilote automatique</small></h1>
+  <div class="commandes">
+    <button type="button" id="b-course" class="principal">Nouvelle course</button>
+    <button type="button" id="b-pause">Pause</button>
+    <button type="button" id="b-son" aria-pressed="false" title="Ambiance sonore sur l'écran (activée d'office dans le casque)">Son : arrêt</button>
+    <button type="button" id="b-vr" title="Projeter la vue subjective dans un casque VR">Casque VR…</button>
+    <label>Vitesse <select id="vitesse"><option value="1">× 1 (temps réel)</option><option value="2">× 2</option><option value="5">× 5</option><option value="10">× 10</option><option value="20">× 20</option><option value="50">× 50</option></select></label>
+    <label>Vue <select id="vue"><option value="cockpit">Cockpit (subjective)</option><option value="poursuite">Derrière la voiture</option></select></label>
+  </div>
+</header>
+
+<div class="barre-pages">
+  <nav class="pages-nav" id="pages-nav" role="tablist" aria-label="Pages de l'application"></nav>
+  <div class="saisie-globale">
+    <span id="msg-modif" class="msg-modif" hidden>Modifications non enregistrées</span>
+    <button type="button" class="principal" id="b-enregistrer" disabled title="Enregistre les réglages de toutes les pages ; ils s'appliquent aussitôt à la course en cours">Enregistrer</button>
+    <button type="button" id="b-annuler" disabled title="Revient aux réglages enregistrés">Annuler</button>
+  </div>
+</div>
+<p class="message erreur" id="erreur-reglages" role="alert" hidden></p>
+<form id="form-reglages" data-saisie novalidate hidden></form>
+
+<main class="plan">
+  <section class="scene" id="scene">
+    <canvas id="vue3d"></canvas>
+    <div class="hud hud-haut">
+      <div class="tour"><span id="h-tour">Tour 1 / 5</span><b id="h-temps">0:00.0</b></div>
+      <div class="tour petit"><span>Meilleur</span><b id="h-meilleur">—</b></div>
+      <div class="tour petit"><span>Dernier</span><b id="h-dernier">—</b></div>
+    </div>
+    <div class="hud hud-bas">
+      <div class="pedales" title="Accélérateur (vert) et frein (rouge)"><i id="p-gaz"></i><i id="p-frein"></i></div>
+      <div class="compteur">
+        <div class="regime"><i id="h-regime"></i></div>
+        <div class="vitesse"><b id="h-vitesse">0</b><span>km/h</span></div>
+        <div class="rapport" id="h-rapport">1</div>
+      </div>
+      <svg class="volant" viewBox="-50 -50 100 100" aria-label="Volant">
+        <g id="h-volant">
+          <path d="M-42,-8 Q-42,-34 -20,-36 L20,-36 Q42,-34 42,-8 L42,12 Q42,30 28,30 L-28,30 Q-42,30 -42,12 Z" fill="#1d2025" stroke="#4b525c" stroke-width="3"/>
+          <rect x="-22" y="-26" width="44" height="26" rx="4" fill="#0d1a2b" stroke="#6b7480"/>
+          <circle cx="-30" cy="14" r="4" fill="#d8232a"/><circle cx="30" cy="14" r="4" fill="#2f6fdf"/>
+          <rect x="-3" y="-36" width="6" height="8" fill="#f2c200"/>
+        </g>
+      </svg>
+    </div>
+    <div class="hud hud-pneus" id="h-pneus"></div>
+    <div class="annonce" id="annonce" hidden></div>
+  </section>
+
+  <div class="cadre-panneau">
+    <aside class="panneau" id="panneau">
+      <nav class="onglets" role="tablist">
+        <button type="button" role="tab" data-onglet="resultats" aria-selected="true">Résultats</button>
+        <button type="button" role="tab" data-onglet="apropos" aria-selected="false">À propos</button>
+      </nav>
+
+      <section class="onglet" id="onglet-resultats">
+        <div class="tuiles" id="tuiles"></div>
+        <h2>Vitesse sur le tour</h2>
+        <canvas id="courbe" width="560" height="170"></canvas>
+        <p class="legende"><i class="l1"></i> tour en cours <i class="l2"></i> meilleur tour</p>
+        <h2>Plan et capteurs</h2>
+        <div class="deux">
+          <figure><canvas id="plan" width="260" height="260"></canvas><figcaption>Plan du circuit</figcaption></figure>
+          <figure><canvas id="radar" width="260" height="260"></canvas><figcaption>Ce que voient les capteurs (vue du dessus, la voiture au centre bas)</figcaption></figure>
+        </div>
+        <h2>Tours</h2>
+        <div class="defile"><table class="tableau" id="tours"><thead><tr><th>Tour</th><th>Temps</th><th>S1</th><th>S2</th><th>S3</th><th>Vmax</th><th>Vmoy</th><th>Pneus</th><th>Usure pneus</th><th>Usure freins</th></tr></thead><tbody></tbody></table></div>
+        <h2>Événements</h2>
+        <ul class="journal" id="journal"><li class="vide">Rien pour l'instant.</li></ul>
+      </section>
+
+      <section class="onglet" id="onglet-apropos" hidden>
+        <h2>Comment ça marche</h2>
+        <p>La voiture roule seule sur le circuit de Monaco. Son pilote automatique ne connaît pas la piste : il ne voit que ce que lui donnent ses <b>capteurs</b>, à chaque instant.</p>
+        <ul>
+          <li><b>Capteurs</b> : la position relative (devant, à droite) des bords gauche et droit de la piste sur la portion qui précède la voiture, la position de la voiture devant et de celle derrière, la vitesse, l'usure et la température des freins.</li>
+          <li><b>Direction</b> : il vise un point du milieu de la piste (décalé pour prendre la corde) et un asservissement de la colonne de direction (raideur, amortissement, vitesse limite) y amène le volant.</li>
+          <li><b>Vitesse</b> : il déduit des bords de piste la vitesse maximale de chaque virage selon l'adhérence qu'il suppose, puis règle accélérateur et frein pour la suivre en freinant à temps.</li>
+          <li><b>Règles</b> : économie des pneus, attaque finale, arrêt aux stands (usure, tour programmé).</li>
+        </ul>
+        <p>Les réglages sont répartis sur les pages d'étude (barre au-dessus : Architecture, Capteurs, Direction, Trajectoire, Vitesse, Freinage, Pneus, Tactique, Perturbations, Essais). Ils sont ce « programme ». L'adhérence <i>supposée</i> peut différer de l'adhérence <i>réelle</i> des pneus (qui s'usent) : c'est ce qui fait gagner ou perdre une course.</p>
+        <h2 id="vr-aide">Casque VR</h2>
+        <p>La vue du cockpit se projette dans un casque WebXR (prévue pour un Meta Quest ; non encore essayée avec un vrai casque). Le volant tourne avec la colonne de direction et un afficheur donne la vitesse, le rapport, le tour et l'usure. Le tangage est atténué et la simulation reste en temps réel. La gâchette d'une manette met en pause ou reprend.</p>
+        <ul>
+          <li><b>Casque autonome (Quest)</b> : le PC fait tourner l'application (fenêtre ouverte, elle peut être réduite) ; dans le navigateur du casque, ouvrir l'une de ces adresses, accepter l'avertissement de certificat (une fois), puis « Entrer en VR » :<br><code id="vr-adresses">…</code></li>
+          <li><b>Casque relié au PC</b> (Link, Air Link, SteamVR) : ouvrir <code>http://localhost:5072/</code> dans Chrome et « Entrer en VR ».</li>
+          <li>Le casque et le PC doivent être sur le même réseau ; au premier lancement, Windows peut demander d'autoriser l'accès réseau.</li>
+        </ul>
+        <h2>Limites de cette première étape</h2>
+        <ul>
+          <li>Le tracé suit l'<b>axe des routes</b> de Monaco (BD TOPO de l'IGN), lissé : environ 3 080 m au lieu des 3 337 m officiels, avec une chicane du port <b>ajoutée à la main</b> (décalage de 9 m sur 58 m, absente des routes) et sans les largeurs réelles de piste (10,5 m). Le terrain vient du LiDAR HD de l'IGN ; les immeubles sont des volumes gris à l'emprise et à la hauteur réelles, sans façade, arbres ni bateaux.</li>
+          <li>Une seule voiture, les performances ne sont pas optimales. La vue VR est celle du cockpit, sans manettes (hors pause).</li>
+        </ul>
+      </section>
+    </aside>
+    <a href="#" class="haut-de-page gauche" aria-label="Remonter en haut du panneau" title="Haut de la page" hidden>↑</a>
+    <a href="#" class="haut-de-page droite" aria-label="Remonter en haut du panneau" title="Haut de la page" hidden>↑</a>
+  </div>
+</main>
+
+<div class="cadre-pages" id="cadre-pages" hidden>
+  <div class="defile-pages" id="defile-pages"></div>
+  <a href="#" class="haut-de-page gauche" aria-label="Remonter en haut de la page" title="Haut de la page" hidden>↑</a>
+  <a href="#" class="haut-de-page droite" aria-label="Remonter en haut de la page" title="Haut de la page" hidden>↑</a>
+</div>
+
+<dialog class="dialogue" id="dialogue-saisie" aria-labelledby="dialogue-saisie-titre">
+  <h2 id="dialogue-saisie-titre">Modifications non enregistrées</h2>
+  <p>Vous avez modifié les réglages de la voiture sans les enregistrer. Que faire de ces modifications avant de continuer ?</p>
+  <p class="message erreur" role="alert" hidden></p>
+  <div class="boutons">
+    <button type="button" class="principal" data-choix="enregistrer">Enregistrer</button>
+    <button type="button" data-choix="annuler">Annuler les modifications</button>
+    <button type="button" data-choix="rester">Rester sur la page</button>
+  </div>
+</dialog>
+
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

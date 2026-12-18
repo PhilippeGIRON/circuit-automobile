@@ -1,0 +1,700 @@
+// Moteur de simulation : la voiture (mécanique), ses capteurs, son pilote automatique (asservissements et règles)
+// et la course (tours, temps, usure). Aucune dépendance au navigateur : le même code tourne sous Node pour les essais.
+//
+// Le pilote ne voit que les CAPTEURS : positions relatives (dans le repère de la voiture) des bords de piste sur la
+// portion devant elle, voiture devant et derrière, et ses propres mesures (vitesse, usures, température de frein).
+// Repère de la voiture : X vers l'avant, Y vers la droite.
+
+export const G = 9.81;
+export const CONSTANTES = {
+  masse: 800, empattement: 3.4, demiLargeur: 0.9, rho: 1.2,
+  CdA: 1.9, ClA: 5.8, puissance: 750e3, rendement: 0.95, forceMoteurMax: 26000,
+  roulement: 0.015, freinMax: 44000, braquageMax: 0.48,
+  // freins : capacité thermique (J/K), refroidissement (W/K) = h0 + h1·v
+  freinC: 8000, freinH0: 100, freinH1: 3.5, tAir: 40,
+};
+// Gommes : adhérence (g par g de poids apparent) et vitesse d'usure (part de l'usure totale par seconde à pleine sollicitation)
+export const GOMMES = {
+  tendre: { mu: 1.9, usure: 1 / 630, couleur: "#e8262d" },
+  moyen: { mu: 1.8, usure: 1 / 1030, couleur: "#f2c200" },
+  dur: { mu: 1.7, usure: 1 / 1500, couleur: "#e9e9e9" },
+};
+export const KMH = 1 / 3.6;
+
+export function parametresParDefaut(schema) {
+  const p = {};
+  for (const d of schema.parametres) p[d.cle] = d.defaut;
+  return p;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Capteurs
+// ---------------------------------------------------------------------------------------------------------------
+function uniforme(etat) {             // petit générateur reproductible (Park-Miller), dans ]0, 1[
+  etat.graine = (etat.graine * 16807) % 2147483647;
+  return etat.graine / 2147483647;
+}
+export function gauss(etat) {          // loi normale centrée réduite (Box-Muller)
+  return Math.sqrt(-2 * Math.log(uniforme(etat) || 1e-9)) * Math.cos(2 * Math.PI * uniforme(etat));
+}
+// Processus aléatoire lent (Ornstein-Uhlenbeck) : écart-type 1, constante de temps tau. Sert aux rafales, à l'adhérence, aux bosses.
+export class Lent {
+  constructor(graine, tau) { this.r = { graine }; this.tau = tau; this.x = 0; }
+  pas(dt) { const a = Math.exp(-dt / this.tau); this.x = this.x * a + Math.sqrt(1 - a * a) * gauss(this.r); return this.x; }
+}
+
+// Positions relatives des bords de piste devant la voiture. Retourne { points: [{ s, gx, gy, dx, dy }] } :
+// s = distance le long de la piste devant la voiture ; (gx, gy) bord gauche ; (dx, dy) bord droit, dans le repère de la voiture.
+export function mesurerBords(piste, v, P) {
+  const n = Math.max(3, Math.floor(P.cap_portee / P.cap_pas));
+  const f = [Math.sin(v.cap), Math.cos(v.cap)];
+  const r = [Math.cos(v.cap), -Math.sin(v.cap)];
+  const points = [];
+  for (let k = 0; k <= n; k++) {
+    const s = k * P.cap_pas;
+    const p = piste.point(v.s + s);
+    const nx = Math.cos(p.cap), ny = -Math.sin(p.cap);        // normale vers la droite de la piste
+    const gX = p.x - nx * p.larg / 2, gY = p.y - ny * p.larg / 2;
+    const dX = p.x + nx * p.larg / 2, dY = p.y + ny * p.larg / 2;
+    let a = [gX - v.x, gY - v.y], b = [dX - v.x, dY - v.y];
+    let pt = { s, gx: a[0] * f[0] + a[1] * f[1], gy: a[0] * r[0] + a[1] * r[1], dx: b[0] * f[0] + b[1] * f[1], dy: b[0] * r[0] + b[1] * r[1] };
+    // perturbations : défaut d'étalonnage (décalage latéral) et bruit de mesure (écart-type en m, indépendant sur chaque coordonnée)
+    if (P.pert_biais) { pt.gy += P.pert_biais; pt.dy += P.pert_biais; }
+    if (P.pert_bruit > 0) {
+      pt.gx += gauss(v.bruit) * P.pert_bruit; pt.gy += gauss(v.bruit) * P.pert_bruit;
+      pt.dx += gauss(v.bruit) * P.pert_bruit; pt.dy += gauss(v.bruit) * P.pert_bruit;
+    }
+    points.push(pt);
+  }
+  return { points };
+}
+
+// Voiture devant et derrière : { ecart (m, le long de la piste), vitesseRel (m/s), decalage (m, + à droite) } ou null.
+export function mesurerVoisines(piste, voiture, autres) {
+  let devant = null, derriere = null;
+  for (const o of autres) {
+    if (o === voiture) continue;
+    let e = o.s - voiture.s;
+    if (e > piste.L / 2) e -= piste.L; else if (e < -piste.L / 2) e += piste.L;
+    const m = { ecart: Math.abs(e), vitesseRel: o.v - voiture.v, decalage: o.d - voiture.d };
+    if (e > 0 && (!devant || e < devant.ecart)) devant = m;
+    if (e < 0 && (!derriere || -e < derriere.ecart)) derriere = m;
+  }
+  return { devant, derriere };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pilote automatique : capteurs -> consignes (angle de volant visé, accélérateur, frein)
+// ---------------------------------------------------------------------------------------------------------------
+function courbureMenger(a, b, c) {
+  const ab = Math.hypot(b[0] - a[0], b[1] - a[1]), bc = Math.hypot(c[0] - b[0], c[1] - b[1]), ca = Math.hypot(c[0] - a[0], c[1] - a[1]);
+  const den = ab * bc * ca;
+  if (den < 1e-9) return 0;
+  return 2 * ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) / den;   // + : virage à droite
+}
+
+// Milieu de piste (moyenne des deux bords) et courbure estimée en chaque point (cercle passant par 3 points voisins).
+// `lissage` : demi-largeur (en points) de la moyenne glissante appliquée au milieu avant le calcul : réduit l'effet du bruit,
+// mais arrondit les virages.
+export function milieuEtCourbure(pts, lissage = 0) {
+  const N = pts.length;
+  const cx = new Float64Array(N), cy = new Float64Array(N), kap = new Float64Array(N);
+  for (let i = 0; i < N; i++) { cx[i] = (pts[i].gx + pts[i].dx) / 2; cy[i] = (pts[i].gy + pts[i].dy) / 2; }
+  const r = Math.round(lissage || 0);
+  if (r > 0) {
+    const fx = new Float64Array(N), fy = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      let sx = 0, sy = 0, m = 0;
+      for (let j = Math.max(0, i - r); j <= Math.min(N - 1, i + r); j++) { sx += cx[j]; sy += cy[j]; m++; }
+      fx[i] = sx / m; fy[i] = sy / m;
+    }
+    cx.set(fx); cy.set(fy);
+  }
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, i - 2), c = Math.min(N - 1, i + 2);
+    kap[i] = c - a >= 2 ? courbureMenger([cx[a], cy[a]], [cx[i], cy[i]], [cx[c], cy[c]]) : 0;
+  }
+  return { cx, cy, kap };
+}
+
+// Vitesse limite en virage pour une courbure donnée, selon l'adhérence supposée (avec l'appui qui croît en v²).
+export function vitesseVirage(kappa, P, prudence, vmax) {
+  const mu = prudence * P.mu_sup;
+  const k = Math.abs(kappa);
+  if (k <= mu * P.appui_sup * 1.0001) return vmax;
+  return Math.min(vmax, Math.sqrt(mu * G / (k - mu * P.appui_sup)));
+}
+
+// Décélération disponible à la vitesse v dans une courbure k (cercle d'adhérence), traînée comprise.
+export function decelerationDispo(v, k, P, prudence, T) {
+  const mu = P.mu_sup * Math.min(1, prudence + 0.1);
+  const adh = mu * (G + P.appui_sup * v * v);
+  const lat = v * v * Math.abs(k);
+  const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / CONSTANTES.masse;
+  let a = Math.sqrt(Math.max(0, adh * adh - lat * lat));
+  a = Math.min(a, P.frein_cap) * P.frein_marge;
+  if (T > P.frein_tmenager) a *= 0.85;
+  return a + trainee;
+}
+
+// Régulateur de vitesse PI sur la voie « accélérateur » : écart de vitesse e = consigne − mesure (m/s) -> accélérateur, frein.
+// E.integrale est l'état de l'intégrateur (borné à [0, 1] : anti-emballement).
+export function commandeVitesse(P, E, e, dt) {
+  E.integrale = Math.max(0, Math.min(1, E.integrale + P.gaz_ki * e * dt));
+  let gaz = Math.max(0, Math.min(1, P.gaz_kp * e + E.integrale)), frein = 0;
+  if (e < -1.5) { gaz = 0; frein = Math.min(0.6, -e * 0.08); }     // trop vite sans freinage prévu : lever le pied, freiner un peu
+  return { gaz, frein };
+}
+
+// Colonne de direction : asservissement du 2e ordre (raideur Kp, amortissement Kd) avec limite de vitesse de braquage.
+// etat = { delta, ddelta } (angle et vitesse des roues avant) ; couple = accélération perturbatrice (rad/s²).
+export function colonne(P, etat, consigne, dt, couple = 0) {
+  const vmaxB = P.dir_vmax * Math.PI / 180;
+  const acc = P.dir_kp * (consigne - etat.delta) - P.dir_kd * etat.ddelta + couple;
+  etat.ddelta += acc * dt;
+  etat.ddelta = Math.max(-vmaxB, Math.min(vmaxB, etat.ddelta));
+  etat.delta += etat.ddelta * dt;
+  if (Math.abs(etat.delta) > CONSTANTES.braquageMax) { etat.delta = Math.sign(etat.delta) * CONSTANTES.braquageMax; etat.ddelta = 0; }
+}
+
+export function decider(cap, mes, P, E) {
+  const pts = cap.points;
+  const N = pts.length;
+  const vmaxP = P.vmax * KMH;
+  // prudence effective selon les règles de tactique (calculée par la course, lue dans mes)
+  const prud = mes.prudence;
+
+  // Milieu de piste et courbure estimée en chaque point
+  const { cx, cy, kap } = milieuEtCourbure(pts, P.cap_lissage);
+
+  // Plan de vitesse : limite en virage, lissée, puis passe arrière pour le freinage
+  const vlim = new Float64Array(N);
+  const coupe = 1 - 0.35 * P.ligne_int;
+  for (let i = 0; i < N; i++) {
+    let kmax = 0;
+    for (let j = Math.max(0, i - 1); j <= Math.min(N - 1, i + 1); j++) kmax = Math.max(kmax, Math.abs(kap[j]));
+    vlim[i] = vitesseVirage(kmax * coupe, P, prud, vmaxP);
+  }
+  // Stands : limite de vitesse de la voie des stands et arrêt sur la ligne
+  const stands = mes.stands;
+  if (stands.actif) {
+    for (let i = 0; i < N; i++) {
+      const avant = stands.distLigne - pts[i].s;        // distance du point à la ligne (négatif : au-delà)
+      if (stands.libere) { if (avant > -40 && avant < 330) vlim[i] = Math.min(vlim[i], 22.2); }
+      else {
+        if (avant < 330) vlim[i] = Math.min(vlim[i], 22.2);
+        if (avant <= 0.5) vlim[i] = 0;
+      }
+    }
+  }
+  // Voiture devant : ne pas s'en approcher à moins de la distance de suivi
+  if (mes.voisines && mes.voisines.devant) {
+    const dv = mes.voisines.devant;
+    const reste = dv.ecart - P.ecart_devant;
+    const vcible = Math.max(0, mes.v + dv.vitesseRel + 0.5 * reste);
+    for (let i = 0; i < Math.min(N, 12); i++) vlim[i] = Math.min(vlim[i], Math.max(vcible, 5));
+  }
+  const vperm = new Float64Array(N);
+  vperm[N - 1] = vlim[N - 1];
+  for (let i = N - 2; i >= 0; i--) {
+    const ds = pts[i + 1].s - pts[i].s;
+    const k = Math.max(Math.abs(kap[i]), Math.abs(kap[i + 1]));
+    const vn = vperm[i + 1];
+    const a = decelerationDispo(vn + 1, k, P, prud, mes.tempFrein);
+    vperm[i] = Math.min(vlim[i], Math.sqrt(vn * vn + 2 * a * ds));
+  }
+
+  // Freinage : décélération nécessaire pour respecter le plan en chaque point devant
+  const v = mes.v;
+  let besoin = 0;
+  for (let i = 1; i < N; i++) {
+    const s = pts[i].s - P.frein_anticip;
+    if (v > vperm[i] + 0.05) besoin = Math.max(besoin, (v * v - vperm[i] * vperm[i]) / (2 * Math.max(s, 1.5)));
+  }
+  const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / CONSTANTES.masse;
+  let frein = 0, gaz = 0;
+  const vref = vperm[Math.min(2, N - 1)];
+  const dispoMax = Math.max(8, decelerationDispo(v, Math.abs(kap[0]) , P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
+  if (besoin > trainee + 0.3) {
+    frein = Math.min(1, (besoin - trainee * 0.6) / dispoMax);
+    E.integrale = 0;
+  } else {
+    ({ gaz, frein } = commandeVitesse(P, E, vref - v, mes.dt));
+  }
+  if (stands.actif && !stands.libere && stands.distLigne < 6 && v < 3) { frein = 1; gaz = 0; }       // arrêté sur la ligne
+  if (stands.actif && stands.arrete) { frein = 1; gaz = 0; }
+
+  // Direction : visée d'un point du milieu de piste, décalé selon la trajectoire (corde, ouverture)
+  const ld = Math.max(P.dir_ld0, Math.min(60, P.dir_ld0 + P.dir_ldv * v));
+  let k1 = 0;
+  while (k1 < N - 2 && pts[k1].s < ld) k1++;
+  const t = Math.max(0, Math.min(1, (ld - pts[k1 - (k1 > 0 ? 1 : 0)].s) / Math.max(1e-6, pts[k1].s - pts[k1 - (k1 > 0 ? 1 : 0)].s)));
+  const k0 = k1 > 0 ? k1 - 1 : 0;
+  const lerp = (a, b) => a + (b - a) * (k1 > 0 ? t : 1);
+  const mx = lerp(cx[k0], cx[k1]), my = lerp(cy[k0], cy[k1]);
+  let ux = pts[k1].dx - pts[k1].gx, uy = pts[k1].dy - pts[k1].gy;
+  const larg = Math.hypot(ux, uy) || 1;
+  ux /= larg; uy /= larg;
+  const kAim = kap[k1];
+  let kFar = 0;
+  const sFar = 2.5 * ld + 15;
+  for (let i = k1; i < N && pts[i].s <= sFar; i++) if (Math.abs(kap[i]) > Math.abs(kFar)) kFar = kap[i];
+  const sat = (x) => Math.min(1, Math.abs(x) / P.kappa_ref);
+  let f = P.ligne_int * Math.sign(kAim) * sat(kAim) - P.ligne_ext * Math.sign(kFar) * sat(kFar) * (1 - sat(kAim));
+  f = Math.max(-1, Math.min(1, f));
+  const demi = Math.max(0, larg / 2 - P.marge_bord - CONSTANTES.demiLargeur);
+  const ax = mx + ux * f * demi, ay = my + uy * f * demi;
+  const courbureVisee = 2 * ay / (ax * ax + ay * ay);
+  let volant = Math.atan(CONSTANTES.empattement * courbureVisee) * P.dir_gain;
+  volant = Math.max(-CONSTANTES.braquageMax, Math.min(CONSTANTES.braquageMax, volant));
+  // Filtre passe-bas sur la consigne de volant (constante de temps dir_filtre) : atténue le bruit, ajoute du retard
+  if (P.dir_filtre > 0 && E.volantFiltre !== undefined) volant = E.volantFiltre += (volant - E.volantFiltre) * mes.dt / (P.dir_filtre + mes.dt);
+  else E.volantFiltre = volant;
+
+  return { volant, gaz, frein, vref, besoin, plan: { vperm, vlim, kap }, visee: { x: ax, y: ay } };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Voiture : mécanique
+// ---------------------------------------------------------------------------------------------------------------
+export class Voiture {
+  constructor(piste, params, id = 1) {
+    this.piste = piste;
+    this.id = id;
+    this.P = { ...params };
+    this.bruit = { graine: 12345 + id };
+    this.E = { integrale: 0 };
+    this.milieu = { adh: 1, vent: 0, couple: 0 };       // conditions imposées par la course (perturbations)
+    this.reinitialiser();
+  }
+
+  reinitialiser(sDepart = null) {
+    const p = this.piste;
+    const s0 = sDepart ?? 5;                 // sur la grille, juste après la ligne : le tour 1 est un tour complet, départ arrêté
+    const pt = p.point(s0);
+    this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.z = pt.z;
+    this.v = 0; this.delta = 0; this.ddelta = 0;
+    this.i = Math.floor(s0 / p.pas) % p.n;
+    this.s = s0; this.d = 0;
+    this.pneu = this.P.pneu_depart;
+    this.usurePneu = 0; this.usureFrein = 0; this.tempFrein = 200;
+    this.accLat = 0; this.accLong = 0; this.gaz = 0; this.frein = 0;
+    this.contact = 0; this.contacts = 0; this.remises = 0; this.immobile = 0;
+    this.grip = 1; this.gripTotal = 1;
+    this.commande = { volant: 0, gaz: 0, frein: 0 };
+    this.mesure = null;
+    this.bruit = { graine: 12345 + this.id * 7919 + Math.round(this.P.pert_graine || 1) * 104729 };
+    this.E = { integrale: 0 };
+  }
+
+  // Adhérence relative des pneus selon l'usure (1 = neufs)
+  static adherenceUsure(w) {
+    let g = 1 - 0.28 * Math.pow(w, 1.5);
+    if (w > 0.85) g -= 0.45 * (w - 0.85) / 0.15;
+    return Math.max(0.45, g);
+  }
+
+  // Un pas de simulation de dt secondes avec la commande { volant, gaz, frein }
+  pas(dt, cmd, pente) {
+    const C = CONSTANTES, P = this.P;
+    // Colonne de direction : asservissement 2e ordre (raideur, amortissement, vitesse limite)
+    colonne(P, this, cmd.volant, dt, this.milieu.couple);
+
+    const m = C.masse * (1 + (P.pert_masse || 0) / 100);
+    const v = this.v;
+    const appui = 0.5 * C.rho * C.ClA * v * v;
+    const vAir = v + this.milieu.vent;                       // vitesse par rapport à l'air (vent de face > 0)
+    const trainee = 0.5 * C.rho * C.CdA * vAir * Math.abs(vAir);
+    const N = m * G * Math.cos(Math.atan(pente)) + appui;
+    this.grip = Voiture.adherenceUsure(this.usurePneu);
+    this.gripTotal = this.grip * this.milieu.adh;
+    const mu = GOMMES[this.pneu].mu * this.gripTotal;
+    const Fadh = mu * N;
+
+    // Demande latérale (cinématique) et cercle d'adhérence
+    const omegaCin = v * Math.tan(this.delta) / C.empattement;
+    const FlatDem = m * Math.abs(v * omegaCin);
+    const Flat = Math.min(FlatDem, Fadh);
+    const FlongMax = Math.sqrt(Math.max(0, Fadh * Fadh - Flat * Flat));
+    const fade = Math.max(0.45, Math.min(1, 1 - 0.5 * Math.max(0, this.tempFrein - 900) / 300)) * (this.tempFrein < 300 ? 0.88 + 0.12 * (this.tempFrein / 300) : 1);
+    let Fdrive = cmd.gaz * Math.min(C.rendement * C.puissance / Math.max(v, 2), C.forceMoteurMax);
+    let Fbrake = cmd.frein * C.freinMax * fade;
+    Fdrive = Math.min(Fdrive, FlongMax * 0.8);
+    Fbrake = Math.min(Fbrake, FlongMax);
+    const Fscrub = FlatDem > Fadh ? 0.3 * (FlatDem - Fadh) : 0;
+    const omega = FlatDem > Fadh && FlatDem > 0 ? omegaCin * Fadh / FlatDem : omegaCin;
+    const Fresist = trainee + C.roulement * m * G + m * G * pente + Fscrub;
+    let a = (Fdrive - Fbrake - Fresist) / m;
+    if (v < 0.05 && a < 0) a = 0;
+    this.accLong = a;
+    this.accLat = v * omega;
+    this.v = Math.max(0, v + a * dt);
+    this.cap += omega * dt;
+    this.x += Math.sin(this.cap) * this.v * dt;
+    this.y += Math.cos(this.cap) * this.v * dt;
+    this.gaz = cmd.gaz; this.frein = cmd.frein;
+
+    // Usure des pneus (sollicitation par rapport à l'adhérence de gommes neuves)
+    const F0 = GOMMES[this.pneu].mu * N;
+    const usage = Math.hypot(Flat / F0, Math.min(Math.abs(Fdrive - Fbrake), FlongMax) / F0);
+    this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * usage * usage * dt);
+    // Freins : échauffement, refroidissement, usure
+    const Pb = Fbrake * v;
+    const h = C.freinH0 + C.freinH1 * v;
+    this.tempFrein += (Pb / C.freinC - h * (this.tempFrein - C.tAir) / C.freinC) * dt;
+    const chaud = 1 + Math.pow(Math.max(0, this.tempFrein - 600) / 300, 2);
+    this.usureFrein = Math.min(1, this.usureFrein + Pb * chaud * dt / 8e8);
+
+    // Position sur la piste et murs
+    const loc = this.piste.localiser(this.x, this.y, this.i);
+    this.i = loc.i; this.s = loc.s; this.d = loc.d; this.z = loc.z;
+    const limite = loc.larg / 2 - 0.3;
+    this.contact = Math.max(0, this.contact - dt);
+    if (Math.abs(loc.d) > limite) {
+      const dir = Math.sign(loc.d);
+      const nx = Math.cos(loc.cap), ny = -Math.sin(loc.cap);
+      const exces = Math.abs(loc.d) - limite;
+      this.x -= nx * dir * exces; this.y -= ny * dir * exces;
+      this.d = dir * limite;
+      if (this.contact <= 0) { this.contacts++; this.v *= 0.6; }
+      this.contact = 0.8;
+      this.v = Math.max(0, this.v - 6 * dt);
+      // le mur redresse la voiture
+      const ecart = ((loc.cap - this.cap + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+      if (Math.sign(ecart) === dir) this.cap += ecart * Math.min(1, 6 * dt);
+    }
+    // Voiture bloquée : remise en piste
+    if (this.v < 1.0 && !this.enArret) this.immobile += dt; else this.immobile = 0;
+    if (this.immobile > 6) {
+      const pt = this.piste.point(this.s);
+      this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.v = 8; this.delta = 0; this.ddelta = 0;
+      this.remises++; this.immobile = 0;
+    }
+  }
+
+  get rapport() {
+    const seuils = [95, 140, 180, 215, 250, 280, 310, 400];
+    const kmh = this.v * 3.6;
+    let r = 1;
+    while (r < 8 && kmh > seuils[r - 1]) r++;
+    return r;
+  }
+  get regime() {
+    const seuils = [0, 95, 140, 180, 215, 250, 280, 310, 400];
+    const kmh = this.v * 3.6, r = this.rapport;
+    const t = Math.max(0, Math.min(1, (kmh - seuils[r - 1] * 0.62) / (seuils[r] - seuils[r - 1] * 0.62)));
+    return 6000 + t * 6500 + this.gaz * 600;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Course : tours, temps, statistiques, règles de tactique et d'arrêt aux stands
+// ---------------------------------------------------------------------------------------------------------------
+const DT = 0.01;                 // pas de la mécanique (s)
+const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
+const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
+
+// Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "prudence", "vent", "regime"];
+export class Trace {
+  constructor(capacite = 3000) {
+    this.cap = capacite; this.n = 0;
+    this.d = {};
+    for (const k of SIGNAUX) this.d[k] = new Float32Array(capacite);
+  }
+  vider() { this.n = 0; }
+  pousser(valeurs) {
+    const i = this.n % this.cap;
+    for (const k of SIGNAUX) this.d[k][i] = valeurs[k];
+    this.n++;
+  }
+  // Les `duree` dernières secondes d'un signal : { t: [], y: [] } dans l'ordre chronologique
+  serie(cle, duree) {
+    const nb = Math.min(this.n, this.cap, Math.ceil(duree / PERIODE_TRACE));
+    const t = new Array(nb), y = new Array(nb);
+    for (let k = 0; k < nb; k++) {
+      const i = (this.n - nb + k) % this.cap;
+      t[k] = this.d.t[i]; y[k] = this.d[cle][i];
+    }
+    return { t, y };
+  }
+}
+
+// Piste rectiligne fictive, pour les essais en laboratoire (réponses indicielles) : x est, y nord, la voiture roule vers le nord.
+export function pisteDroite() {
+  return {
+    n: 1, L: 1e9, pas: 1e9, pente: () => 0, point: (s) => ({ x: 0, y: s, z: 0, larg: 100, courb: 0, cap: 0 }),
+    localiser: (x, y) => ({ i: 0, s: y, d: x, cap: 0, z: 0, larg: 100 }),
+  };
+}
+
+// Réponse indicielle de la colonne de direction : consigne = échelon d'amplitude `amp` (rad) à t = 0.
+// `couple` : échelon d'accélération perturbatrice (rad/s²) appliqué à partir de tCouple (essai de rejet de perturbation).
+export function reponseColonne(P, amp, duree = 1.5, { couple = 0, tCouple = 0.75, dt = 0.002 } = {}) {
+  const et = { delta: 0, ddelta: 0 };
+  const t = [], consigne = [], angle = [];
+  let vitesseMax = 0;
+  for (let k = 0; k * dt <= duree; k++) {
+    const tt = k * dt;
+    colonne(P, et, amp, dt, tt >= tCouple ? couple : 0);
+    vitesseMax = Math.max(vitesseMax, Math.abs(et.ddelta));
+    t.push(tt); consigne.push(amp); angle.push(et.delta);
+  }
+  return { t, consigne, angle, saturee: vitesseMax >= P.dir_vmax * Math.PI / 180 * 0.999 };
+}
+
+// Réponse indicielle de la boucle de vitesse : la vraie mécanique (moteur, traînée, adhérence) sur une ligne droite, pilotée par le
+// régulateur PI seul. La consigne passe de v0 à v1 (km/h) à t = 1 s ; `vent` : rafale de face (m/s) soufflant à partir de tVent.
+export function reponseVitesse(P, v0, v1, duree = 25, { vent = 0, tVent = 12 } = {}) {
+  const Pv = { ...P, pert_masse: 0, pert_biais: 0 };
+  const voit = new Voiture(pisteDroite(), Pv, 99);
+  voit.reinitialiser(0); voit.v = v0 / 3.6;
+  const E = { integrale: 0 };
+  const t = [], v = [], consigne = [], gaz = [], frein = [];
+  let cmd = { gaz: 0, frein: 0 }, reste = 0;
+  // 10 s de mise en régime à la vitesse de départ (non tracées), puis l'essai : on part d'un régime établi
+  for (let k = -1000; k * DT <= duree; k++) {
+    const tt = k * DT;
+    voit.milieu.vent = tt >= tVent ? vent : 0;
+    const ref = (tt >= 1 ? v1 : v0) / 3.6;
+    reste -= DT;
+    if (reste <= 0) { reste += PERIODE_PILOTE; cmd = commandeVitesse(Pv, E, ref - voit.v, PERIODE_PILOTE); }
+    voit.pas(DT, { volant: 0, gaz: cmd.gaz, frein: cmd.frein }, 0);
+    if (k >= 0 && k % 5 === 0) { t.push(tt); v.push(voit.v * 3.6); consigne.push(ref * 3.6); gaz.push(cmd.gaz); frein.push(cmd.frein); }
+  }
+  return { t, v, consigne, gaz, frein };
+}
+
+// Indicateurs d'une réponse indicielle (échelon de y0 à y1) : dépassement (%), temps de montée 10-90 % (s), temps de réponse à 5 % (s), erreur finale.
+export function indicateursEchelon(t, y, y0, y1, t0 = 0) {
+  const A = y1 - y0;
+  if (!Math.abs(A)) return null;
+  const u = y.map((v) => (v - y0) / A);
+  let pic = -Infinity, tr10 = null, tr90 = null, ts = null;
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] < t0) continue;
+    pic = Math.max(pic, u[k]);
+    if (tr10 === null && u[k] >= 0.1) tr10 = t[k] - t0;
+    if (tr90 === null && u[k] >= 0.9) tr90 = t[k] - t0;
+  }
+  for (let k = t.length - 1; k >= 0; k--) { if (t[k] >= t0 && Math.abs(u[k] - 1) > 0.05) { ts = k + 1 < t.length ? t[k + 1] - t0 : null; break; } if (k === 0) ts = 0; }
+  const fin = u[u.length - 1];
+  return { depassement: Math.max(0, (pic - 1) * 100), montee: tr10 !== null && tr90 !== null ? tr90 - tr10 : null, reponse5: ts, erreurFinale: (1 - fin) * 100 };
+}
+
+export class Course {
+  constructor(piste, parametres, schema) {
+    this.piste = piste;
+    this.schema = schema;
+    this.params = { ...parametres };
+    this.voitures = [new Voiture(piste, this.params, 1)];
+    this.traces = this.voitures.map(() => new Trace());
+    this.reinitialiser();
+  }
+
+  // Conditions de course : processus lents (rafales, adhérence, bosses) tirés avec la graine d'épreuve : mêmes perturbations à chaque essai
+  initialiserMilieu() {
+    const g = Math.round(this.params.pert_graine || 1);
+    this.lents = { rafales: new Lent(7001 + g * 31, 3), adhesion: new Lent(8009 + g * 37, Math.max(1, this.params.pert_adh_periode || 10)), couple: new Lent(9001 + g * 41, 0.4) };
+    this.tTrace = 0;
+    this.milieu = { adh: 1, vent: 0, couple: 0 };
+  }
+  // Mise à jour des conditions à chaque pas ; la zone glissante dépend de la position de chaque voiture
+  majMilieu(v) {
+    const P = this.params, m = v.milieu;
+    const x = this.lents.adhesion.x;
+    m.adh = Math.max(0.2, 1 - (P.pert_adh_perte || 0) / 100 + ((P.pert_adh_var || 0) / 100) * Math.max(-1, Math.min(1, x)));
+    const L = this.piste.L;
+    if (P.pert_zone_perte > 0) {
+      const d = (((v.s - P.pert_zone_s) % L) + L) % L;
+      if (d < P.pert_zone_long) m.adh *= 1 - P.pert_zone_perte / 100 * Math.min(1, d / 6, (P.pert_zone_long - d) / 6 + 0.001);
+    }
+    m.vent = (P.pert_vent || 0) + (P.pert_rafales || 0) * this.lents.rafales.x;
+    // équivalent en rad/s² d'un angle de « pert_couple » degrés avec la raideur par défaut (420)
+    m.couple = (P.pert_couple || 0) * Math.PI / 180 * 420 * Math.max(-3, Math.min(3, this.lents.couple.x));
+  }
+
+  reinitialiser() {
+    this.t = 0;
+    this.tours = [];            // tours terminés
+    this.acc = 0;
+    this.nbTours = this.params.tours;
+    this.termine = false;
+    this.voitures.forEach((v) => { v.P = { ...this.params }; v.reinitialiser(); });
+    this.etats = this.voitures.map((v) => this.etatInitial(v));
+    this.initialiserMilieu();
+    this.traces.forEach((tr) => tr.vider());
+  }
+
+  etatInitial(v) {
+    return {
+      tourCourant: 1, debutTour: 0, vmaxTour: 0, distTour: 0, usureFreinDebut: 0, usurePneuDebut: 0, tempMax: 0,
+      secteurs: [], dernierS: v.s, resteAvantPilote: 0, arretDemande: false, arretMotif: "", arretPhase: "aucune",
+      arretChrono: 0, arrets: [], distTotale: 0, vmax: 0, tempsRoule: 0, journal: [], tempsDebutArret: 0,
+      commande: { volant: 0, gaz: 0, frein: 0 }, commandeAppliquee: { volant: 0, gaz: 0, frein: 0 }, historique: [], plan: null, vref: 0, profilD: [], profilDDernier: null, capteurs: null, prudence: this.params.prudence,
+      meilleur: null, derniereLigne: false, profil: [], profilMeilleur: null, profilEnCours: [],
+    };
+  }
+
+  parametresVoiture(i = 0) { return this.voitures[i].P; }
+  changerParametres(parametres) {
+    this.params = { ...parametres };
+    this.voitures.forEach((v) => { v.P = { ...this.params }; });
+    this.nbTours = this.params.tours;
+  }
+
+  // --- règles --------------------------------------------------------------------------------------------------
+  prudenceEffective(v, e) {
+    const P = v.P;
+    let p = P.prudence;
+    if (P.eco_seuil > 0 && v.usurePneu * 100 >= P.eco_seuil) p -= P.eco_reduc;
+    const restants = this.nbTours - e.tourCourant + 1;
+    if (P.attaque_tours > 0 && restants <= P.attaque_tours) p += P.attaque_bonus;
+    return p;
+  }
+
+  evaluerRegles(v, e) {
+    const P = v.P;
+    if (e.arretDemande || e.arretPhase !== "aucune") return;
+    const restants = this.nbTours - e.tourCourant + 1;     // tours à courir, tour courant compris
+    if (restants < 2) return;                              // pas d'arrêt dans le dernier tour
+    if (v.usurePneu * 100 >= P.arret_usure) this.demanderArret(e, `usure des pneus ${Math.round(v.usurePneu * 100)} % ≥ ${P.arret_usure} %`);
+    else if (P.arret_tour > 0 && e.tourCourant === P.arret_tour) this.demanderArret(e, `arrêt programmé au tour ${P.arret_tour}`);
+  }
+  demanderArret(e, motif) {
+    e.arretDemande = true; e.arretMotif = motif; e.arretPhase = "demande";
+    e.journal.push({ t: this.t, texte: `Arrêt demandé : ${motif}` });
+  }
+
+  // --- pas de simulation ---------------------------------------------------------------------------------------
+  avancer(duree) {
+    this.acc += duree;
+    while (this.acc >= DT && !this.termine) { this.acc -= DT; this.unPas(); }
+  }
+
+  unPas() {
+    this.t += DT;
+    for (const k of ["rafales", "adhesion", "couple"]) this.lents[k].pas(DT);
+    this.voitures.forEach((v, i) => {
+      const e = this.etats[i];
+      const L = this.piste.L;
+      this.majMilieu(v);
+      // Pilote : capteurs -> consignes à 25 Hz
+      e.resteAvantPilote -= DT;
+      if (e.resteAvantPilote <= 0) {
+        e.resteAvantPilote += PERIODE_PILOTE;
+        this.evaluerRegles(v, e);
+        const prud = this.prudenceEffective(v, e);
+        e.prudence = prud;
+        const stands = {
+          actif: e.arretPhase === "demande" || e.arretPhase === "arret" || e.arretPhase === "sortie",
+          distLigne: (L - v.s) % L || L, libere: e.arretPhase === "sortie", arrete: e.arretPhase === "arret",
+        };
+        if (e.arretPhase === "sortie" && v.s < 100) stands.distLigne = -v.s;
+        const mes = {
+          v: v.v, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          stands, voisines: mesurerVoisines(this.piste, v, this.voitures),
+        };
+        // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
+        const perdu = v.P.pert_perte > 0 && e.capteurs && (uniforme(v.bruit) * 100 < v.P.pert_perte);
+        if (!perdu) {
+          const capt = mesurerBords(this.piste, v, v.P);
+          const cmd = decider(capt, mes, v.P, v.E);
+          e.commande = cmd; e.capteurs = capt; e.plan = cmd.plan; e.vref = cmd.vref; v.mesure = mes;
+        }
+        e.perdu = !!perdu;
+        v.enArret = stands.actif && (e.arretPhase === "arret");
+        e.historique.push({ t: this.t, cmd: e.commande });
+      }
+      // Retard de transmission : la commande appliquée est celle décidée il y a pert_retard ms
+      const retard = (v.P.pert_retard || 0) / 1000;
+      if (retard > 0) {
+        const h = e.historique;
+        while (h.length > 2 && h[1].t <= this.t - retard) h.shift();
+        e.commandeAppliquee = h[0].t <= this.t - retard ? h[0].cmd : { volant: 0, gaz: 0, frein: 0 };
+      } else { e.commandeAppliquee = e.commande; if (e.historique.length > 2) e.historique.splice(0, e.historique.length - 1); }
+      const pente = this.piste.pente(v.s);
+      const sAvant = v.s;
+      v.pas(DT, e.commandeAppliquee, pente);
+      this.suivre(v, e, sAvant, DT);
+    });
+    this.tTrace += DT;
+    if (this.tTrace >= PERIODE_TRACE) {
+      this.tTrace -= PERIODE_TRACE;
+      this.voitures.forEach((v, i) => {
+        const e = this.etats[i];
+        this.traces[i].pousser({
+          t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal,
+          prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
+        });
+      });
+    }
+  }
+
+  suivre(v, e, sAvant, dt) {
+    const L = this.piste.L;
+    let ds = v.s - sAvant;
+    if (ds < -L / 2) ds += L; else if (ds > L / 2) ds -= L;
+    e.distTour += Math.max(0, ds);
+    e.distTotale += Math.max(0, ds);
+    e.vmaxTour = Math.max(e.vmaxTour, v.v);
+    e.vmax = Math.max(e.vmax, v.v);
+    e.tempMax = Math.max(e.tempMax, v.tempFrein);
+    // profil de vitesse du tour (un point tous les 10 m)
+    const bin = Math.floor(((v.s % L) + L) % L / 10);
+    e.profilEnCours[bin] = v.v;
+    e.profilD[bin] = v.d;
+    // secteurs : tiers de tour
+    const tierPrecedent = Math.floor((sAvant % L) / (L / 3)), tier = Math.floor((v.s % L) / (L / 3));
+    if (tier !== tierPrecedent && tier > 0 && e.secteurs.length < 2) e.secteurs.push(this.t - e.debutTour);
+    // stands : arrêt sur la ligne
+    if (e.arretPhase === "demande" && v.v < 0.4 && (L - v.s) % L < 12) {
+      e.arretPhase = "arret"; e.arretChrono = 0; e.tempsDebutArret = this.t;
+    }
+    if (e.arretPhase === "arret") {
+      e.arretChrono += dt;
+      if (e.arretChrono >= v.P.arret_duree) {
+        const avant = v.pneu, usure = v.usurePneu;
+        v.pneu = v.P.pneu_arret; v.usurePneu = 0;
+        e.arrets.push({ tour: e.tourCourant, t: this.t, avant, usure, apres: v.pneu, motif: e.arretMotif });
+        e.journal.push({ t: this.t, texte: `Pneus changés : ${avant} (${Math.round(usure * 100)} %) → ${v.pneu}` });
+        e.arretPhase = "sortie"; e.arretDemande = false; e.sortieDepuis = this.t;
+      }
+    }
+    if (e.arretPhase === "sortie" && this.t - e.sortieDepuis > 20 && v.s > 120 && v.s < L / 2) e.arretPhase = "aucune";
+    // passage de la ligne
+    if (sAvant > L * 0.9 && v.s < L * 0.1 && ds > 0) this.ligne(v, e);
+  }
+
+  ligne(v, e) {
+    const temps = this.t - e.debutTour;
+    const tour = {
+      numero: e.tourCourant, temps, vmax: e.vmaxTour, vmoy: e.distTour / temps, pneu: v.pneu, usurePneu: v.usurePneu,
+      usureFrein: v.usureFrein, tempFreinMax: e.tempMax, secteurs: [...e.secteurs, temps - e.secteurs.reduce((a, b) => a + b, 0)],
+      arret: e.arretPhase !== "aucune", contacts: v.contacts, depart: e.tourCourant === 1, prudence: e.prudence, remises: v.remises,
+    };
+    this.tours.push(tour);
+    if (!e.meilleur || (temps < e.meilleur.temps && !tour.arret)) { e.meilleur = tour; e.profilMeilleur = e.profilEnCours.slice(); }
+    e.profil = e.profilEnCours;
+    e.profilDDernier = e.profilD; e.profilD = [];
+    e.profilEnCours = [];
+    e.tourCourant++;
+    e.debutTour = this.t; e.vmaxTour = 0; e.distTour = 0; e.tempMax = v.tempFrein; e.secteurs = [];
+    if (tour.numero >= this.nbTours) { this.termine = true; e.arrivee = this.t; }
+  }
+
+  // Résumé pour l'affichage
+  resume(i = 0) {
+    const v = this.voitures[i], e = this.etats[i];
+    const T = this.tours;
+    const fini = T.filter((x) => !x.depart || true);
+    const meilleur = e.meilleur;
+    return {
+      t: this.t, termine: this.termine, tourCourant: Math.min(e.tourCourant, this.nbTours), nbTours: this.nbTours,
+      tempsTour: this.t - e.debutTour, vmax: e.vmax, vmoy: this.t > 0 ? e.distTotale / this.t : 0, distTotale: e.distTotale,
+      usurePneu: v.usurePneu, usureFrein: v.usureFrein, tempFrein: v.tempFrein, pneu: v.pneu, contacts: v.contacts, remises: v.remises,
+      tours: fini, meilleur, arrets: e.arrets, journal: e.journal, arretPhase: e.arretPhase, prudence: e.prudence,
+    };
+  }
+}

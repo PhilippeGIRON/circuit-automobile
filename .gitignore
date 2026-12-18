@@ -1,0 +1,12 @@
+# Dossiers PERSO… : données personnelles ou secrètes, jamais dans git ni publiées
+PERSO*/
+__pycache__/
+*.pyc
+*.tmp
+~$*
+
+# Certificat HTTPS du casque VR (clé privée), refait à la demande
+.cert/
+
+# Réglages personnels de l'utilisateur (refaits à la demande)
+donnees/
