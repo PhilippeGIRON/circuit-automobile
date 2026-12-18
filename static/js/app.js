@@ -21,7 +21,7 @@ let piste, schema, course, vue, enregistres = null;     // enregistres : { cours
 const valeursEnregistrees = () => reglages.valeursEnregistrees();
 const confirmerSaisies = () => reglages.confirmerSaisies();
 let pageActive = "course";
-let enPause = false, facteur = 1, modeVue = "cockpit";
+let enPause = false, modeVue = "cockpit";
 
 // ----------------------------------------------------------------------------------------------------------------
 // Onglets et flèches « haut de page » du panneau
@@ -241,7 +241,7 @@ function boucle(maintenant) {
   const dt = Math.min(0.1, (maintenant - derniereImage) / 1000);
   derniereImage = maintenant;
   if (course) {
-    if (!enPause) course.avancer(dt * facteur);
+    if (!enPause) course.avancer(dt);
     const v = course.voitures[0], e = course.etats[0];
     v.couleurGomme = GOMMES[v.pneu].couleur;
     const r = course.resume();
@@ -289,7 +289,6 @@ function nouvelleCourse() {
 $("b-course").addEventListener("click", async () => { if (await confirmerSaisies()) nouvelleCourse(); });
 $("b-pause").addEventListener("click", () => { enPause = !enPause; $("b-pause").textContent = enPause ? "Reprendre" : "Pause"; });
 $("b-stand").addEventListener("click", () => { if (course) course.appuiStand(0); });
-$("vitesse").addEventListener("change", (e) => { facteur = Number(e.target.value); });
 $("vue").addEventListener("change", (e) => { modeVue = e.target.value; });
 window.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, select, textarea, dialog")) return;
@@ -301,7 +300,7 @@ window.addEventListener("keydown", (e) => {
 // Réalité virtuelle (casque Meta Quest ou autre casque WebXR)
 // ----------------------------------------------------------------------------------------------------------------
 const son = new Son();
-let facteurAvantVR = 1, sonManuel = false;
+let sonManuel = false;
 
 async function initialiserVR() {
   const bouton = $("b-vr");
@@ -330,7 +329,6 @@ async function initialiserVR() {
     son.amorcer();                      // le contexte audio doit naître dans le geste de l'utilisateur
     if (!(await confirmerSaisies())) return;
     try {
-      facteurAvantVR = facteur; facteur = 1; $("vitesse").value = "1";
       const session = await vue.entrerVR();
       await son.demarrer();
       bouton.textContent = "Quitter la VR";
@@ -338,10 +336,9 @@ async function initialiserVR() {
       session.addEventListener("selectstart", () => $("b-pause").click());
       session.addEventListener("end", () => {
         if (!sonManuel) son.arreter();
-        bouton.textContent = "Entrer en VR"; facteur = facteurAvantVR; $("vitesse").value = String(facteur); vue.redimensionner();
+        bouton.textContent = "Entrer en VR"; vue.redimensionner();
       });
     } catch (err) {
-      facteur = facteurAvantVR; $("vitesse").value = String(facteur);
       const a = $("annonce"); a.hidden = false; a.textContent = "Casque : " + err.message;
       setTimeout(() => { a.hidden = true; }, 5000);
     }

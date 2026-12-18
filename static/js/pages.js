@@ -38,6 +38,13 @@ export const PAGES = [
     figures: [{ id: "plan", titre: "Plan (le nord est en haut)", live: true, html: true, dessiner: ([el], { X }) => dessinerPlan(el, X) }],
   },
 
+  // ---------------------------------------------------------------------------------------------------------- architecture générale
+  {
+    id: "systeme", titre: "Architecture générale", court: "Système", sections: [],
+    resume: "",
+    html: () => SYSTEME,
+  },
+
   // ---------------------------------------------------------------------------------------------------------- architecture
   {
     id: "architecture", titre: "Architecture du pilote", court: "Architecture", sections: [],
@@ -591,40 +598,86 @@ const VOCABULAIRE = `
 // ----------------------------------------------------------------------------------------------------------------------------------
 // Schéma-bloc
 // ----------------------------------------------------------------------------------------------------------------------------------
+const SYSTEME = `
+<div class="deux-col arch">
+<div>
+<svg class="schema syst" viewBox="0 0 990 455" role="img" aria-label="Schéma général : pilote, voiture, trajectoire, perspective">
+  <defs><marker id="fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <g class="flux">
+    <path d="M240,115 H680"/><path d="M240,145 H680"/><path d="M240,175 H680"/>
+    <path d="M790,200 V260"/>
+    <path d="M680,305 H240"/>
+    <path d="M140,260 V200"/>
+    <path d="M140,59 V90"/>
+    <path d="M790,395 V350"/>
+  </g>
+  <g class="blocs">
+    <a href="#architecture"><rect x="40" y="90" width="200" height="110" rx="8"/><text x="140" y="140">Pilote</text><text x="140" y="160" class="pt">décide et commande</text></a>
+    <a href="#architecture"><rect x="680" y="90" width="220" height="110" rx="8" class="env"/><text x="790" y="140">Voiture</text><text x="790" y="160" class="pt">mécanique, pneus, freins</text></a>
+    <rect x="680" y="260" width="220" height="90" rx="8" class="env"/><text x="790" y="301">Trajectoire et position</text><text x="790" y="321" class="pt">cap, vitesse, place sur la piste</text>
+    <a href="#capteurs"><rect x="40" y="260" width="200" height="90" rx="8" class="env"/><text x="140" y="301">Perspective</text><text x="140" y="321" class="pt">vue par le pilote</text></a>
+    <a href="#tactique"><rect x="40" y="15" width="200" height="44" rx="22" class="sec"/><text x="140" y="42">Consignes et règles</text></a>
+    <rect x="680" y="395" width="220" height="44" rx="22" class="sec"/><text x="790" y="422">Géométrie et état de la piste</text>
+  </g>
+  <g class="etiq">
+    <text x="460" y="108">volant</text><text x="460" y="138">pédales (accélérateur, frein)</text><text x="460" y="168">rapport de vitesse</text>
+    <text x="840" y="235">mouvement</text>
+    <text x="460" y="297">position et cap</text>
+    <text x="205" y="235">image de la route</text>
+  </g>
+</svg>
+</div>
+<div>
+<h3>Lecture du schéma</h3>
+<ul>
+<li>Le <b>pilote</b> agit sur la voiture par le <b>volant</b>, les <b>pédales</b> et le <b>rapport de vitesse</b>.</li>
+<li>La voiture, soumise à la <b>géométrie et à l'état de la piste</b>, a une <b>trajectoire</b> et une <b>position</b>.</li>
+<li>La <b>perspective</b> est ce que le pilote voit de la route : c'est sa seule information.</li>
+<li>Les <b>consignes et règles</b> (tactique, arrêts) sont données au pilote.</li>
+</ul>
+</div>
+</div>`;
+
 const ARCHITECTURE = `
 <div class="deux-col arch">
 <div>
 <h3>Le pilote automatique, vu comme un système bouclé</h3>
-<svg class="schema" viewBox="0 0 990 480" role="img" aria-label="Schéma-bloc du pilote automatique">
+<svg class="schema" viewBox="155 0 1040 505" role="img" aria-label="Schéma-bloc du pilote automatique">
   <defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+  <g class="cadre"><a href="#systeme"><rect x="170" y="70" width="620" height="300" rx="12"/><text x="188" y="91" style="text-anchor:start">Pilote</text></a></g>
   <g class="liens">
-    <path d="M120,185 H150"/><path d="M270,185 H300"/>
-    <path d="M430,185 H455 V105 H480"/><path d="M430,185 H455 V265 H480"/>
-    <path d="M610,105 H640"/><path d="M770,105 H800 V175 H820"/>
-    <path d="M610,265 H640"/><path d="M770,265 H800 V215 H820"/>
-    <path d="M880,250 V430 H210 V217"/>
-    <path d="M545,385 V295"/>
+    <path d="M300,230 H320"/>
+    <path d="M440,230 H460 V130 H480"/><path d="M440,230 H480"/>
+    <path d="M610,130 H630"/><path d="M610,230 H630"/>
+    <path d="M545,260 V320 H630"/>
+    <path d="M760,130 H900 V195 H980"/><path d="M760,230 H980"/><path d="M760,320 H900 V265 H980"/>
+    <path d="M1000,290 V480 H245 V262"/>
+    <path d="M1060,114 V168"/>
+    <path d="M400,400 V372"/>
   </g>
   <g class="blocs">
-    <a href="#architecture"><rect x="20" y="155" width="100" height="60" rx="8" class="env"/><text x="70" y="180">Piste</text><text x="70" y="198" class="pt">bords, courbes</text></a>
-    <a href="#capteurs"><rect x="150" y="155" width="120" height="60" rx="8"/><text x="210" y="180">Capteurs</text><text x="210" y="198" class="pt">bords de piste</text></a>
-    <a href="#capteurs"><rect x="300" y="155" width="130" height="60" rx="8"/><text x="365" y="180">Traitement</text><text x="365" y="198" class="pt">lissage, courbure</text></a>
-    <a href="#direction"><rect x="480" y="75" width="130" height="60" rx="8"/><text x="545" y="100">Visée</text><text x="545" y="118" class="pt">angle de volant</text></a>
-    <a href="#direction"><rect x="640" y="75" width="130" height="60" rx="8"/><text x="705" y="100">Colonne</text><text x="705" y="118" class="pt">asservissement</text></a>
-    <a href="#vitesse"><rect x="480" y="235" width="130" height="60" rx="8"/><text x="545" y="260">Plan de vitesse</text><text x="545" y="278" class="pt">virages, freinage</text></a>
-    <a href="#vitesse"><rect x="640" y="235" width="130" height="60" rx="8"/><text x="705" y="260">Régulateur PI</text><text x="705" y="278" class="pt">gaz, frein</text></a>
-    <a href="#tactique"><rect x="480" y="385" width="130" height="60" rx="8"/><text x="545" y="410">Règles</text><text x="545" y="428" class="pt">tactique, stands</text></a>
-    <a href="#freinage"><rect x="640" y="305" width="130" height="44" rx="8" class="sec"/><text x="705" y="332">Freinage (réglage)</text></a>
-    <a href="#pneus"><rect x="640" y="385" width="130" height="44" rx="8" class="sec"/><text x="705" y="412">Pneus, stands</text></a>
-    <rect x="820" y="150" width="120" height="100" rx="8" class="env"/><text x="880" y="190">Voiture</text><text x="880" y="208" class="pt">mécanique,</text><text x="880" y="224" class="pt">pneus, freins</text>
+    <a href="#capteurs"><rect x="190" y="200" width="110" height="60" rx="8"/><text x="245" y="225">Capteurs</text><text x="245" y="243" class="pt">perspective</text></a>
+    <a href="#capteurs"><rect x="320" y="200" width="120" height="60" rx="8"/><text x="380" y="225">Traitement</text><text x="380" y="243" class="pt">lissage, courbure</text></a>
+    <a href="#direction"><rect x="480" y="100" width="130" height="60" rx="8"/><text x="545" y="125">Visée</text><text x="545" y="143" class="pt">angle de volant</text></a>
+    <a href="#direction"><rect x="630" y="100" width="130" height="60" rx="8"/><text x="695" y="125">Colonne</text><text x="695" y="143" class="pt">asservissement</text></a>
+    <a href="#vitesse"><rect x="480" y="200" width="130" height="60" rx="8"/><text x="545" y="225">Plan de vitesse</text><text x="545" y="243" class="pt">virages, freinage</text></a>
+    <a href="#vitesse"><rect x="630" y="200" width="130" height="60" rx="8"/><text x="695" y="225">Régulateur PI</text><text x="695" y="243" class="pt">gaz, frein</text></a>
+    <a href="#vitesse"><rect x="630" y="290" width="130" height="60" rx="8"/><text x="695" y="315">Rapport de vitesse</text><text x="695" y="333" class="pt">seuils selon la vitesse</text></a>
+    <rect x="980" y="170" width="160" height="120" rx="8" class="env"/><text x="1060" y="225">Voiture</text><text x="1060" y="243" class="pt">mécanique,</text><text x="1060" y="259" class="pt">pneus, freins</text>
+    <rect x="940" y="70" width="220" height="44" rx="22" class="sec"/><text x="1050" y="97">Géométrie et état de la piste</text>
+    <a href="#tactique"><rect x="300" y="400" width="200" height="44" rx="22" class="sec"/><text x="400" y="427">Consignes et règles</text></a>
+    <a href="#freinage"><rect x="530" y="404" width="130" height="36" rx="8" class="sec"/><text x="595" y="427">Freinage (réglage)</text></a>
+    <a href="#pneus"><rect x="680" y="404" width="130" height="36" rx="8" class="sec"/><text x="745" y="427">Pneus, stands</text></a>
+  </g>
+  <g class="etiq">
+    <text x="850" y="122">volant</text><text x="895" y="222">pédales (accélérateur, frein)</text><text x="850" y="312">rapport de vitesse</text>
+    <text x="620" y="472">trajectoire et position</text>
   </g>
   <g class="perturbations">
-    <a href="#conditions"><g><rect x="140" y="85" width="140" height="44" rx="14"/><text x="210" y="104">⚡ bruit, décalage</text><text x="210" y="120">pertes de mesure</text></g><path d="M210,129 V153"/></a>
-    <a href="#conditions"><g><rect x="760" y="20" width="150" height="30" rx="14"/><text x="835" y="40">⚡ bosses, couple</text></g><path d="M740,50 V73"/></a>
-    <a href="#conditions"><g><rect x="796" y="285" width="130" height="44" rx="14"/><text x="861" y="304">⚡ retard</text><text x="861" y="320">de la commande</text></g><path d="M861,285 V252"/></a>
-    <a href="#conditions"><g><rect x="790" y="360" width="150" height="44" rx="14"/><text x="865" y="379">⚡ adhérence, vent</text><text x="865" y="395">masse</text></g><path d="M880,360 V252"/></a>
+    <a href="#conditions"><g><rect x="190" y="100" width="140" height="44" rx="14"/><text x="260" y="119">⚡ bruit, décalage</text><text x="260" y="135">pertes de mesure</text></g><path d="M260,144 V198"/></a>
+    <a href="#conditions"><g><rect x="820" y="50" width="120" height="44" rx="14"/><text x="880" y="69">⚡ retard de</text><text x="880" y="85">la commande</text></g><path d="M880,94 V128"/></a>
+    <a href="#conditions"><g><rect x="1020" y="345" width="160" height="44" rx="14"/><text x="1100" y="364">⚡ bosses, couple, vent</text><text x="1100" y="380">adhérence, masse</text></g><path d="M1100,345 V292"/></a>
   </g>
-  <text x="400" y="455" class="pt" text-anchor="middle">position et vitesse de la voiture : boucle fermée</text>
 </svg>
 <p class="legende-schema"><i class="env"></i> milieu et mécanique &nbsp; <i class="pilote"></i> blocs du pilote (programmables) &nbsp; <i class="pert"></i> perturbations</p>
 </div>
@@ -832,7 +885,7 @@ export function construire(X, { conteneur, nav }) {
     if (page.id === "course") continue;
     const sec = document.createElement("section");
     sec.className = "page-etude"; sec.id = `page-${page.id}`; sec.hidden = true;
-    sec.innerHTML = `<div class="entete"><h2>${page.titre}</h2><p class="resume">${page.resume}</p></div>`;
+    sec.innerHTML = `<div class="entete"><h2>${page.titre}</h2>${page.resume ? `<p class="resume">${page.resume}</p>` : ""}</div>`;
     if (page.html) {
       const d = document.createElement("div"); d.className = "libre"; d.innerHTML = page.html(); sec.appendChild(d);
     } else {

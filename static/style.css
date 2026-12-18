@@ -173,3 +173,17 @@ button.stand[data-etat=fixe] { border-color: #ff9d1c; }
 .plan-liste h3:first-child { margin-top: 0; }
 .plan-liste h3 { border-left: 6px solid; padding-left: .5rem; margin: 1rem 0 .3rem; }
 .plan-liste ul { margin: 0; padding-left: 1.1rem; } .plan-liste li span { color: var(--texte-2); }
+
+/* Schéma général (page « Système ») */
+.schema .flux path { fill: none; stroke: var(--texte-2); stroke-width: 2; marker-end: url(#fg); }
+.schema .etiq text { font-size: 12px; font-weight: 500; fill: var(--texte-2); }
+
+/* Choix de la vue, sur la scène de la page Course */
+.choix-vue { pointer-events: auto; align-self: flex-start; display: flex; align-items: center; gap: .4rem; background: rgb(10 12 16 / .62); border-radius: 8px; padding: .35rem .6rem; font-size: .85rem; }
+.choix-vue select { font: inherit; color: #1b1e23; text-shadow: none; }
+
+.hud-haut button.stand { pointer-events: auto; align-self: flex-start; text-shadow: none; color: var(--texte); }
+
+/* Cadre « Pilote » du schéma d'architecture */
+.schema .cadre rect { fill: color-mix(in srgb, var(--accent) 4%, var(--surface)); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 8 4; }
+.schema .cadre text { fill: var(--accent); font-size: 15px; }

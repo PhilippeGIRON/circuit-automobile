@@ -562,10 +562,10 @@ export class Vue3D {
       mt.makeTranslation(t[0], t[2] + 3.6, -t[1]); icm.setMatrixAt(k, mt);
     });
     this.scene.add(itr, icm);
-    // Le stand (un seul pour l'instant) : garage en retrait, à droite de la baie où la voiture se range (la voie s'y élargit vers la droite,
+    // Les deux stands (le premier est celui où la voiture s'arrête, le second est juste derrière) : garage en retrait, à droite de la baie où la voiture se range (la voie s'y élargit vers la droite,
     // la voie rapide reste libre à gauche). La voiture s'arrête à l'abscisse L − 4,5 m, au centre de la baie.
-    {
-      const u = L - 4.5, k = idx(u) % n;
+    for (const decalage of [0, 13]) {
+      const u = L - 4.5 + decalage, k = idx(u) % n;
       const nx = Math.cos(V.cap[k]), ny = -Math.sin(V.cap[k]), fx = Math.sin(V.cap[k]), fy = Math.cos(V.cap[k]);
       const pos = (lat, along) => [V.x[k] + nx * lat + fx * along, V.y[k] + ny * lat + fy * along];
       const rep = new THREE.Group();

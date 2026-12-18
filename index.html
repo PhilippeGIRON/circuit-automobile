@@ -14,11 +14,8 @@
   <div class="commandes">
     <button type="button" id="b-course" class="principal">Nouvelle course</button>
     <button type="button" id="b-pause">Pause</button>
-    <button type="button" id="b-stand" class="stand" title="La voiture entre au stand à la première occasion et y reste jusqu'à un nouvel appui"><span class="voyant" aria-hidden="true"></span>Arrêt au stand</button>
     <button type="button" id="b-son" aria-pressed="false" title="Ambiance sonore sur l'écran (activée d'office dans le casque)">Son : arrêt</button>
     <button type="button" id="b-vr" title="Projeter la vue subjective dans un casque VR">Casque VR…</button>
-    <label>Vitesse <select id="vitesse"><option value="1">× 1 (temps réel)</option><option value="2">× 2</option><option value="5">× 5</option><option value="10">× 10</option><option value="20">× 20</option><option value="50">× 50</option></select></label>
-    <label>Vue <select id="vue"><option value="cockpit">Cockpit (subjective)</option><option value="poursuite">Derrière la voiture</option></select></label>
   </div>
 </header>
 
@@ -40,6 +37,8 @@
       <div class="tour"><span id="h-tour">Tour 1 / 5</span><b id="h-temps">0:00.0</b></div>
       <div class="tour petit"><span>Meilleur</span><b id="h-meilleur">—</b></div>
       <div class="tour petit"><span>Dernier</span><b id="h-dernier">—</b></div>
+      <label class="choix-vue" title="Point de vue (touche C)">Vue <select id="vue"><option value="cockpit">Cockpit (subjective)</option><option value="poursuite">Derrière la voiture</option></select></label>
+      <button type="button" id="b-stand" class="stand" title="La voiture entre au stand à la première occasion et y reste jusqu'à un nouvel appui"><span class="voyant" aria-hidden="true"></span>Arrêt au stand</button>
     </div>
     <div class="hud hud-bas">
       <div class="pedales" title="Accélérateur (vert) et frein (rouge)"><i id="p-gaz"></i><i id="p-frein"></i></div>
