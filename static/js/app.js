@@ -300,8 +300,9 @@ let facteurAvantVR = 1, sonManuel = false;
 
 async function initialiserVR() {
   const bouton = $("b-vr");
-  const infos = await fetch("/api/vr").then((r) => r.json()).catch(() => null);
+  const infos = await fetch("api/vr").then((r) => r.json()).catch(() => null);
   const compatible = await vue.verifierVR();
+  if (!infos) { $("vr-local").hidden = true; $("vr-ligne").hidden = false; }
   if (infos) {
     const liste = infos.adresses.length ? infos.adresses.map((a) => `https://${a}:${infos.port}/`).join("   ") : "(adresse du PC introuvable)";
     $("vr-adresses").textContent = infos.actif ? liste : "La liaison sécurisée du casque n'a pas pu démarrer (openssl introuvable : installez Git for Windows).";
@@ -344,12 +345,9 @@ async function initialiserVR() {
 
 // ----------------------------------------------------------------------------------------------------------------
 async function demarrer() {
-  [piste, schema, enregistres] = await Promise.all([
-    chargerPiste(),
-    fetch("/static/parametres.json").then((r) => r.json()),
-    fetch("/api/parametres").then((r) => r.json()),
-  ]);
-  const circuit = await fetch("/static/circuit.json").then((r) => r.json());
+  [piste, schema] = await Promise.all([chargerPiste(), fetch("static/parametres.json").then((r) => r.json())]);
+  enregistres = await reglages.chargerEnregistres(schema);       // serveur local, ou navigateur seul (version en ligne)
+  const circuit = await fetch("static/circuit.json").then((r) => r.json());
   if (circuit.tunnel) piste.tunnel = circuit.tunnel;
   reglages.initialiser(schema, enregistres, (valeurs) => { if (course) course.changerParametres(valeurs); });
   construireTuiles();

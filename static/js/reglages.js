@@ -41,6 +41,26 @@ function creerChamp(p) {
   return d;
 }
 
+// Réglages enregistrés : par le serveur local (fichier donnees/parametres.json) ou, sans serveur (version hébergée en ligne), par ce navigateur
+let modeLocal = false;
+const CLE_REGLAGES = "circuitauto.reglages";
+export async function chargerEnregistres(sch) {
+  try {
+    const r = await fetch("api/parametres");
+    if (r.ok && (r.headers.get("content-type") || "").includes("json")) return await r.json();
+  } catch { /* pas de serveur */ }
+  modeLocal = true;
+  let brut = {};
+  try { brut = JSON.parse(localStorage.getItem(CLE_REGLAGES)) || {}; } catch { /* rien d'enregistré */ }
+  const res = { course: {}, voitures: { "1": {} } };
+  for (const p of sch.parametres) {
+    const v = (p.portee === "course" ? brut.course : brut.voitures?.["1"])?.[p.cle];
+    const bon = p.type === "choix" ? p.choix.includes(v) : (typeof v === "number" && v >= p.min && v <= p.max);
+    (p.portee === "course" ? res.course : res.voitures["1"])[p.cle] = bon ? v : p.defaut;
+  }
+  return res;
+}
+
 export const section = (id) => sections.get(id);
 export const valeursEnregistrees = () => ({ ...enregistres.course, ...enregistres.voitures["1"] });
 
@@ -114,9 +134,16 @@ export async function enregistrer() {
   }
   const corps = { course: {}, voitures: { "1": {} } };
   for (const p of schema.parametres) (p.portee === "course" ? corps.course : corps.voitures["1"])[p.cle] = v[p.cle];
+  if (modeLocal) {                        // version en ligne : réglages gardés dans ce navigateur
+    try { localStorage.setItem(CLE_REGLAGES, JSON.stringify(corps)); } catch { afficherErreur("Ce navigateur refuse de garder les réglages."); throw new Error("stockage"); }
+    enregistres = corps;
+    appliquer(valeursEnregistrees());
+    majEtat();
+    return;
+  }
   let r;
   try {
-    r = await fetch("/api/parametres", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
+    r = await fetch("api/parametres", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
   } catch {
     afficherErreur("L'application ne répond pas : réglages non enregistrés.");
     throw new Error("réseau");

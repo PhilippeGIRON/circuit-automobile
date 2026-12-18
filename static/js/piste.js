@@ -87,7 +87,7 @@ export class Piste {
   }
 }
 
-export async function chargerPiste(url = "/static/circuit.json") {
+export async function chargerPiste(url = "static/circuit.json") {
   const r = await fetch(url);
   return new Piste(await r.json());
 }

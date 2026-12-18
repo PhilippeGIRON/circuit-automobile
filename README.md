@@ -48,6 +48,10 @@ Les réglages se modifient sur chaque page (curseur ou saisie), les figures de l
 
 Code : `static/js/pages.js` (pages et figures), `reglages.js` (champs, enregistrement), `trace.js` (courbes, oscilloscopes), `moteur.js` (perturbations, `reponseColonne`, `reponseVitesse`, `Trace`).
 
+## Jouer en ligne (sans installation)
+
+Version en ligne : https://philippegiron.github.io/circuit-automobile/ — le jeu tourne entièrement dans le navigateur (HTTPS, donc utilisable aussi dans le casque VR). Sans serveur, les réglages et l'historique des essais sont gardés dans le navigateur de chacun. Le site est la racine du dépôt (`index.html`, `static/`) publiée par GitHub Pages ; il se met à jour à chaque `push` sur `master`.
+
 ## Licence et sources des données
 
 Le code est publié sous licence MIT (fichier `LICENSE`).

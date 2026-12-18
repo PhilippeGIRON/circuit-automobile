@@ -20,7 +20,7 @@ def create_app(fenetre=None) -> Flask:
 
     @app.get("/")
     def accueil():
-        reponse = send_from_directory(RACINE / "templates", "index.html")
+        reponse = send_from_directory(RACINE, "index.html")
         reponse.headers["Cache-Control"] = "no-store"
         return reponse
 

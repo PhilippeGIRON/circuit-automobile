@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Circuit automobile — Grand Prix de Monaco</title>
-  <link rel="icon" href="/static/icone.ico">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="static/icone.ico">
+  <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
 <header class="barre">
-  <img src="/static/icone.png" alt="" class="logo" width="30" height="30">
+  <img src="static/icone.png" alt="" class="logo" width="30" height="30">
   <h1>Circuit automobile <small>Grand Prix de Monaco · pilote automatique</small></h1>
   <div class="commandes">
     <button type="button" id="b-course" class="principal">Nouvelle course</button>
@@ -94,8 +94,9 @@
         </ul>
         <p>Les réglages sont répartis sur les pages d'étude (barre au-dessus : Architecture, Capteurs, Direction, Trajectoire, Vitesse, Freinage, Pneus, Tactique, Perturbations, Essais). Ils sont ce « programme ». L'adhérence <i>supposée</i> peut différer de l'adhérence <i>réelle</i> des pneus (qui s'usent) : c'est ce qui fait gagner ou perdre une course.</p>
         <h2 id="vr-aide">Casque VR</h2>
-        <p>La vue du cockpit se projette dans un casque WebXR (prévue pour un Meta Quest ; non encore essayée avec un vrai casque). Le volant tourne avec la colonne de direction et un afficheur donne la vitesse, le rapport, le tour et l'usure. Le tangage est atténué et la simulation reste en temps réel. La gâchette d'une manette met en pause ou reprend.</p>
-        <ul>
+        <p>La vue du cockpit se projette dans un casque WebXR (prévue pour un Meta Quest). Le volant tourne avec la colonne de direction et un afficheur donne la vitesse, le rapport, le tour et l'usure. Le tangage est atténué et la simulation reste en temps réel. La gâchette d'une manette met en pause ou reprend.</p>
+        <p id="vr-ligne" hidden><b>Casque autonome (Quest)</b> : ouvrir cette page dans le navigateur du casque (connexion sécurisée requise : c'est le cas de la version en ligne), puis « Entrer en VR ». <b>Casque relié au PC</b> : ouvrir cette page dans Chrome, puis « Entrer en VR ».</p>
+        <ul id="vr-local">
           <li><b>Casque autonome (Quest)</b> : le PC fait tourner l'application (fenêtre ouverte, elle peut être réduite) ; dans le navigateur du casque, ouvrir l'une de ces adresses, accepter l'avertissement de certificat (une fois), puis « Entrer en VR » :<br><code id="vr-adresses">…</code></li>
           <li><b>Casque relié au PC</b> (Link, Air Link, SteamVR) : ouvrir <code>http://localhost:5072/</code> dans Chrome et « Entrer en VR ».</li>
           <li>Le casque et le PC doivent être sur le même réseau ; au premier lancement, Windows peut demander d'autoriser l'accès réseau.</li>
@@ -129,6 +130,6 @@
   </div>
 </dialog>
 
-<script type="module" src="/static/js/app.js"></script>
+<script type="module" src="static/js/app.js"></script>
 </body>
 </html>
