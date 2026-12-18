@@ -11,7 +11,11 @@ export const CONSTANTES = {
   CdA: 1.9, ClA: 5.8, puissance: 750e3, rendement: 0.95, forceMoteurMax: 26000,
   roulement: 0.015, freinMax: 44000, braquageMax: 0.62,
   // répartition des charges : hauteur du centre de gravité, part du poids à l'avant, part de l'appui aérodynamique à l'avant
-  hauteurCG: 0.25, chargeAvant: 0.46, appuiAvant: 0.46, repartitionFrein: 0.7, sousVirage: 0.06,
+  hauteurCG: 0.25, chargeAvant: 0.46, appuiAvant: 0.46, repartitionFrein: 0.7,
+  // chaîne de traction : réponse du moteur (retard pur, constante de temps), du frein (constante de temps), boîte à 8 rapports
+  // (vitesses en km/h à 12 500 tr/min de chaque rapport), plage de passage des rapports, interruption de couple à chaque passage
+  retardMoteur: 0.03, tauMoteur: 0.1, tauFrein: 0.05,
+  seuilsRapports: [95, 140, 180, 215, 250, 280, 310, 400], regimeMax: 12500, regimeMonte: 12200, regimeDescend: 7800, tempsPassage: 0.04, sousVirage: 0.06,
   // pneus (angle de dérive du pic 0,12 rad, forme de la courbe, longueur de relaxation) et inertie en lacet
   pneuC: 1.3, pneuB: Math.tan(Math.PI / 2.6) / 0.12, pneuRelax: 0.4, inertieLacet: 1100,
   // freins : capacité thermique (J/K), refroidissement (W/K) = h0 + h1·v
@@ -294,6 +298,7 @@ export class Voiture {
     const s0 = sDepart ?? 5;                 // sur la grille, juste après la ligne : le tour 1 est un tour complet, départ arrêté
     const pt = p.point(s0);
     this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.z = pt.z;
+    this.rapportN = 1; this.rpm = 6000; this.tPassage = 0; this.gazReel = 0; this.freinReel = 0; this.fileGaz = [];
     this.v = 0; this.delta = 0; this.ddelta = 0; this.vy = 0; this.r = 0; this.Fyf = 0; this.Fyr = 0; this.derive = 0;
     this.i = Math.floor(s0 / p.pas) % p.n;
     this.s = s0; this.d = 0;
@@ -342,8 +347,25 @@ export class Voiture {
 
     // Efforts longitudinaux par essieu : propulsion à l'arrière, freinage réparti ; chaque essieu est plafonné à son adhérence (antiblocage)
     const fade = Math.max(0.45, Math.min(1, 1 - 0.5 * Math.max(0, this.tempFrein - 900) / 300)) * (this.tempFrein < 300 ? 0.88 + 0.12 * (this.tempFrein / 300) : 1);
-    const Fdemande = cmd.gaz * Math.min(C.rendement * C.puissance / Math.max(v, 2), C.forceMoteurMax);
-    const FfreinDem = cmd.frein * C.freinMax * fade;
+    // Réponse de la chaîne de traction : le gaz arrive avec un retard pur puis suit un 1er ordre ; le frein suit un 1er ordre
+    const nRetard = Math.round(C.retardMoteur / dt);
+    this.fileGaz.push(cmd.gaz);
+    const gazRetarde = this.fileGaz.length > nRetard ? this.fileGaz.shift() : 0;
+    this.gazReel += (gazRetarde - this.gazReel) * (1 - Math.exp(-dt / C.tauMoteur));
+    this.freinReel += (cmd.frein - this.freinReel) * (1 - Math.exp(-dt / C.tauFrein));
+    // Boîte de vitesses : le régime découle de la vitesse et du rapport ; passage monte/descend aux régimes limites, couple coupé pendant le passage
+    const kmh = v * 3.6, sr = C.seuilsRapports;
+    if (this.tPassage > 0) this.tPassage -= dt;
+    else {
+      const rpmG = C.regimeMax * kmh / sr[this.rapportN - 1];
+      if (rpmG > C.regimeMonte && this.rapportN < sr.length) { this.rapportN++; this.tPassage = C.tempsPassage; }
+      else if (this.rapportN > 1 && rpmG < C.regimeDescend) { this.rapportN--; this.tPassage = C.tempsPassage; }
+    }
+    const rpmRoue = C.regimeMax * kmh / sr[this.rapportN - 1];
+    this.rpm = Math.max(rpmRoue, 6000 + 1500 * this.gazReel);             // à l'arrêt ou presque : l'embrayage patine
+    const puissanceRel = this.rpm < 6000 ? 0.55 : this.rpm < 9500 ? 0.55 + 0.45 * (this.rpm - 6000) / 3500 : this.rpm < 12200 ? 1 : Math.max(0.8, 1 - 0.2 * (this.rpm - 12200) / 1000);
+    const Fdemande = this.tPassage > 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
+    const FfreinDem = this.freinReel * C.freinMax * fade;
     const FbrAv = Math.min(C.repartitionFrein * FfreinDem, 0.9 * FadhAv);
     const FbrAr = Math.min((1 - C.repartitionFrein) * FfreinDem, 0.9 * FadhAr);
     // antipatinage : la poussée est plafonnée à ce qui reste de l'adhérence arrière une fois la force latérale actuelle (majorée) prélevée
@@ -431,19 +453,8 @@ export class Voiture {
     }
   }
 
-  get rapport() {
-    const seuils = [95, 140, 180, 215, 250, 280, 310, 400];
-    const kmh = this.v * 3.6;
-    let r = 1;
-    while (r < 8 && kmh > seuils[r - 1]) r++;
-    return r;
-  }
-  get regime() {
-    const seuils = [0, 95, 140, 180, 215, 250, 280, 310, 400];
-    const kmh = this.v * 3.6, r = this.rapport;
-    const t = Math.max(0, Math.min(1, (kmh - seuils[r - 1] * 0.62) / (seuils[r] - seuils[r - 1] * 0.62)));
-    return 6000 + t * 6500 + this.gaz * 600;
-  }
+  get rapport() { return this.rapportN; }
+  get regime() { return this.rpm; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

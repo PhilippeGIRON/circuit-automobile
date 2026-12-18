@@ -662,7 +662,7 @@ const ARCHITECTURE = `
     <a href="#direction"><rect x="630" y="100" width="130" height="60" rx="8"/><text x="695" y="125">Colonne</text><text x="695" y="143" class="pt">asservissement</text></a>
     <a href="#vitesse"><rect x="480" y="200" width="130" height="60" rx="8"/><text x="545" y="225">Plan de vitesse</text><text x="545" y="243" class="pt">virages, freinage</text></a>
     <a href="#vitesse"><rect x="630" y="200" width="130" height="60" rx="8"/><text x="695" y="225">Régulateur PI</text><text x="695" y="243" class="pt">gaz, frein</text></a>
-    <a href="#vitesse"><rect x="630" y="290" width="130" height="60" rx="8"/><text x="695" y="315">Rapport de vitesse</text><text x="695" y="333" class="pt">seuils selon la vitesse</text></a>
+    <a href="#vitesse"><rect x="630" y="290" width="130" height="60" rx="8"/><text x="695" y="315">Rapport de vitesse</text><text x="695" y="333" class="pt">selon le régime moteur</text></a>
     <rect x="980" y="170" width="160" height="120" rx="8" class="env"/><text x="1060" y="225">Voiture</text><text x="1060" y="243" class="pt">mécanique,</text><text x="1060" y="259" class="pt">pneus, freins</text>
     <rect x="940" y="70" width="220" height="44" rx="22" class="sec"/><text x="1050" y="97">Géométrie et état de la piste</text>
     <a href="#tactique"><rect x="300" y="400" width="200" height="44" rx="22" class="sec"/><text x="400" y="427">Consignes et règles</text></a>
