@@ -37,7 +37,8 @@ L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue 
 | Système | schéma général : pilote, voiture, trajectoire, perspective, consignes et piste |
 | Architecture | schéma-bloc du pilote (cliquable), rôle de l'ingénieur |
 | Capteurs | portée, résolution, lissage ; ce que voient les capteurs (vrais bords et bords mesurés), courbure estimée |
-| Direction | asservissement du 2e ordre de la colonne (Kp, Kd, vitesse limite, filtre) ; réponse à un échelon, diagramme de Bode, ωn, ζ, dépassement ; visée |
+| Direction | asservissement du 2e ordre de la colonne (Kp, Kd, vitesse limite, filtre) ; réponse à un échelon, diagramme de Bode, ωn, ζ, dépassement |
+| Prédictif | pilote prédictif (MPC) de la direction, seul pilote : prédiction sur horizon glissant, coût, contraintes molles, trajectoire prédite en direct |
 | Trajectoire | corde, ouverture, marge ; courbe de réglage et position latérale sur le tour |
 | Vitesse | plan de vitesse (adhérence supposée / réelle), régulateur PI ; réponse à un échelon sur la vraie mécanique, rejet de rafale, plan calculé en direct |
 | Freinage | distance de freinage prévue / réelle, température des freins |

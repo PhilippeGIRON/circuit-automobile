@@ -69,7 +69,7 @@ export const PAGES = [
     figures: [
       {
         id: "radar", titre: "Ce que voient les capteurs", live: true, hauteur: 360,
-        aide: "Vue du dessus, la voiture en bas. Gris : les vrais bords de piste. Couleur : les bords mesurés (avec bruit et décalage). Point vert : le point visé par le pilote.",
+        aide: "Vue du dessus, la voiture en bas. Gris : les vrais bords de piste. Couleur : les bords mesurés (avec bruit et décalage). Point vert : un point de la trajectoire prédite par le pilote.",
         dessiner: ([c], { X, p }) => dessinerRadar(c, X),
       },
       {
@@ -82,13 +82,13 @@ export const PAGES = [
 
   // ---------------------------------------------------------------------------------------------------------- direction
   {
-    id: "direction", titre: "Direction : asservissement de la colonne", court: "Direction", sections: ["col", "visee"],
-    resume: "Deux étages : le pilote décide un angle de roues (visée), puis un asservissement de position de la colonne de direction l'exécute.",
+    id: "direction", titre: "Direction : asservissement de la colonne", court: "Direction", sections: ["col"],
+    resume: "Deux étages : le pilote prédictif décide un angle de roues (page « Prédictif »), puis un asservissement de position de la colonne de direction l'exécute. Ici, la colonne.",
     notions: [
       "<b>Asservissement du 2e ordre</b> : la colonne reçoit une consigne d'angle θc et applique une accélération <i>Kp·(θc − θ) − Kd·θ̇</i>. C'est un ressort (raideur Kp) et un amortisseur (Kd).",
       "<b>Pulsation propre</b> ωn = √Kp (rad/s) et <b>coefficient d'amortissement</b> ζ = Kd / (2√Kp). Si ζ &lt; 1 la réponse dépasse la consigne et oscille ; si ζ &gt; 1 elle est lente sans dépassement ; ζ ≈ 0,7 est un bon compromis rapidité / dépassement.",
       "<b>Saturation</b> : le moteur de direction a une vitesse maximale de braquage. Quand elle est atteinte, le système n'est plus linéaire et la réponse est plus lente que la théorie.",
-      "<b>Visée</b> : le pilote vise un point du milieu de piste situé à la distance <i>d0 + k·v</i> : loin à grande vitesse (stable mais coupe les virages), près à petite vitesse (précis).",
+      "<b>Place dans la chaîne</b> : le pilote prédictif tient compte de la colonne dans ses prédictions. Une colonne lente oblige à anticiper davantage ; une colonne nerveuse laisse un volant plus précis.",
     ],
     experiences: [
       "Amenez Kd à 5 : le dépassement est énorme, le volant oscille dans les virages. Remettez 34, puis montez à 100 : la réponse devient lente.",
@@ -159,10 +159,37 @@ export const PAGES = [
     ],
   },
 
+  // ---------------------------------------------------------------------------------------------------------- pilote prédictif
+  {
+    id: "predictif", titre: "Pilote prédictif (MPC)", court: "Prédictif", sections: ["mpc"],
+    resume: "Le pilote ne réagit pas après coup : il prédit ce que fera la voiture pour chaque suite de volants possible, et applique le début de la meilleure. C'est le seul pilote de la direction.",
+    notions: [
+      "<b>Modèle</b> : le pilote connaît (une version simplifiée de) la voiture : un modèle à deux roues, la colonne de direction du 2e ordre et la vitesse prévue par le plan de vitesse. Il s'en sert pour <i>prédire</i> la trajectoire.",
+      "<b>Coût</b> : on additionne l'écart à la trajectoire souhaitée, l'écart de cap, la variation du volant et les dépassements des limites. La meilleure suite de volants est celle dont le coût est le plus faible.",
+      "<b>Contraintes molles</b> : la marge avec les murs et l'accélération latérale maximale ne sont pas interdites mais pénalisées très fort. Ainsi un problème sans solution parfaite (virage trop serré) donne quand même une réponse.",
+      "<b>Horizon fuyant</b> : seule la première consigne est appliquée ; 40 ms plus tard, on mesure à nouveau et on recalcule tout. Les erreurs du modèle sont corrigées par ce retour à chaque pas.",
+      "<b>Anticipation</b> : le pilote prévoit le retard de la colonne et prépare le virage avant d'y être. En contrepartie, il demande du calcul à chaque décision.",
+    ],
+    experiences: [
+      "Observez la trajectoire prédite (orange) par rapport à la trajectoire souhaitée (verte) dans une épingle puis en ligne droite : où l'écart est-il le plus grand ?",
+      "Raccourcissez l'horizon à 0,6 s : le pilote ne voit plus les virages venir. Allongez-le à 3 s : que se passe-t-il dans la chicane et dans l'épingle ?",
+      "Montez le poids de la variation de volant à 150 : le volant devient doux mais la voiture coupe les virages. Descendez-le à 2 : le volant devient nerveux.",
+      "Page « Perturbations » : mettez un retard de 100 ms de la chaîne de commande avec chacun des deux pilotes. Lequel supporte le mieux ? Pourquoi ?",
+      "Réduisez les balayages de l'optimiseur à 1 : la solution est moins précise ; à partir de combien de balayages ne voit-on plus de différence ?",
+    ],
+    figures: [
+      {
+        id: "chemin", titre: "Trajectoire prédite", live: true, hauteur: 380,
+        aide: "Vue du dessus, la voiture en bas. Gris : bords mesurés. Vert : trajectoire souhaitée. Orange : trajectoire prédite par le pilote avec la suite de volants optimale.",
+        dessiner: ([c], { X }) => dessinerMPC(c, X),
+      },
+    ],
+  },
+
   // ---------------------------------------------------------------------------------------------------------- trajectoire
   {
     id: "trajectoire", titre: "Trajectoire", court: "Trajectoire", sections: ["trajectoire"],
-    resume: "Le pilote ne suit pas le milieu de la piste : il décale le point visé pour prendre la corde à l'intérieur des virages et s'ouvrir à l'extérieur avant eux.",
+    resume: "Le pilote ne suit pas le milieu de la piste : il décale la trajectoire souhaitée pour prendre la corde à l'intérieur des virages et s'ouvrir à l'extérieur avant eux.",
     notions: [
       "<b>Consigne de position latérale</b> : fraction f ∈ [−1, 1] de la largeur disponible. Dans un virage, f est dirigé vers l'intérieur (corde) ; avant un virage, vers l'extérieur (ouverture).",
       "<b>Compromis</b> : une trajectoire plus tendue permet de rouler plus vite (rayon plus grand), mais réduit la marge vis-à-vis des murs, donc la tolérance aux perturbations et aux erreurs de mesure.",
@@ -187,7 +214,7 @@ export const PAGES = [
           tracer(c, {
             series: [
               { x: xs, y: dans, couleur: COULEURS.bleu, libelle: "dans le virage" },
-              { x: xs, y: avant, couleur: COULEURS.orange, libelle: "avant le virage (visée encore droite)" },
+              { x: xs, y: avant, couleur: COULEURS.orange, libelle: "avant le virage (trajectoire encore droite)" },
             ],
             ymin: -1, ymax: 1, xlabel: "courbure du virage (10⁻³ m⁻¹) · positif : à droite", ylabel: "f",
             lignesX: [{ x: -p.kappa_ref * 1000, couleur: COULEURS.gris }, { x: p.kappa_ref * 1000, couleur: COULEURS.gris }],
@@ -658,7 +685,7 @@ const ARCHITECTURE = `
   <g class="blocs">
     <a href="#capteurs"><rect x="190" y="200" width="110" height="60" rx="8"/><text x="245" y="225">Capteurs</text><text x="245" y="243" class="pt">perspective</text></a>
     <a href="#capteurs"><rect x="320" y="200" width="120" height="60" rx="8"/><text x="380" y="225">Traitement</text><text x="380" y="243" class="pt">lissage, courbure</text></a>
-    <a href="#direction"><rect x="480" y="100" width="130" height="60" rx="8"/><text x="545" y="125">Visée</text><text x="545" y="143" class="pt">angle de volant</text></a>
+    <a href="#predictif"><rect x="480" y="100" width="130" height="60" rx="8"/><text x="545" y="125">Pilote prédictif</text><text x="545" y="143" class="pt">angle de volant</text></a>
     <a href="#direction"><rect x="630" y="100" width="130" height="60" rx="8"/><text x="695" y="125">Colonne</text><text x="695" y="143" class="pt">asservissement</text></a>
     <a href="#vitesse"><rect x="480" y="200" width="130" height="60" rx="8"/><text x="545" y="225">Plan de vitesse</text><text x="545" y="243" class="pt">virages, freinage</text></a>
     <a href="#vitesse"><rect x="630" y="200" width="130" height="60" rx="8"/><text x="695" y="225">Régulateur PI</text><text x="695" y="243" class="pt">gaz, frein</text></a>
@@ -696,6 +723,37 @@ const ARCHITECTURE = `
 // ----------------------------------------------------------------------------------------------------------------------------------
 // Figures personnalisées
 // ----------------------------------------------------------------------------------------------------------------------------------
+function dessinerMPC(canvas, X) {
+  const { g, w, h } = preparer(canvas);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = css("--surface"); g.fillRect(0, 0, w, h);
+  const e = X.etat(), v = X.voiture();
+  g.font = "12px system-ui, sans-serif"; g.fillStyle = css("--texte-2");
+  const m = e.commande?.mpc;
+  if (!e.capteurs || !m) { g.fillText("Le pilote prédictif n'est pas actif : choisissez « prédictif » pour « Pilote de la direction ».", 10, 20); return; }
+  const mes = e.capteurs.points;
+  let xmax = 0, ymax = 0;
+  for (const q of mes) { xmax = Math.max(xmax, q.gx, q.dx, ...m.chemin.map((c) => c[0])); ymax = Math.max(ymax, Math.abs(q.gy), Math.abs(q.dy)); }
+  const prof = Math.max(30, Math.min(120, xmax * 1.05));
+  const k = Math.min((h - 36) / prof, (w / 2 - 10) / Math.max(10, ymax));
+  const O = (fx, fy) => [w / 2 + fy * k, h - 18 - fx * k];
+  g.strokeStyle = css("--bord");
+  for (let d = 20; d <= prof; d += 20) { const [, y] = O(d, 0); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText(`${d} m`, 4, y - 3); }
+  const trace = (liste, couleur, ep, points) => {
+    g.strokeStyle = couleur; g.fillStyle = couleur; g.lineWidth = ep; g.beginPath();
+    liste.forEach(([x, y], i) => { const [px, py] = O(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+    g.stroke();
+    if (points) for (const [x, y] of liste) { const [px, py] = O(x, y); g.beginPath(); g.arc(px, py, 3, 0, 7); g.fill(); }
+  };
+  trace(mes.map((q) => [q.gx, q.gy]), css("--texte-3"), 4);
+  trace(mes.map((q) => [q.dx, q.dy]), css("--texte-3"), 4);
+  g.setLineDash([6, 4]); trace(m.ref, COULEURS.vert, 2); g.setLineDash([]);
+  trace([[0, 0], ...m.chemin], COULEURS.orange, 2.5, true);
+  g.fillStyle = COULEURS.rouge; g.fillRect(w / 2 - 5, h - 36, 10, 24);
+  g.fillStyle = css("--texte-2");
+  g.fillText(`coût de la meilleure suite de volants : ${fr(m.cout, 1)} · volant demandé ${fr(e.commande.volant * 57.3, 1)}° · vitesse ${fr(v.v * 3.6, 0)} km/h`, 6, 14);
+}
+
 function dessinerRadar(canvas, X) {
   const { g, w, h } = preparer(canvas);
   g.clearRect(0, 0, w, h);

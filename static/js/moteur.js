@@ -165,6 +165,97 @@ export function colonne(P, etat, consigne, dt, couple = 0) {
   if (Math.abs(etat.delta) > CONSTANTES.braquageMax) { etat.delta = Math.sign(etat.delta) * CONSTANTES.braquageMax; etat.ddelta = 0; }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Pilote prédictif (commande prédictive, MPC) pour la direction
+// ---------------------------------------------------------------------------------------------------------------
+// À chaque décision, on prédit la trajectoire de la voiture sur un horizon de quelques secondes avec un modèle (voiture à deux roues, colonne de
+// direction du 2e ordre, vitesse prévue par le plan de vitesse) et on cherche la suite de consignes de volant (6 paliers) qui minimise un coût :
+// écart à la trajectoire souhaitée, écart de cap, marge avec les murs (contrainte « molle »), accélération latérale trop forte, variation du volant.
+// Seule la première consigne est appliquée ; tout est recalculé à la décision suivante (horizon fuyant). Résolution : descente par coordonnée
+// avec pas de Newton (3 mesures du coût par variable), en repartant de la solution précédente.
+function directionPredictive(P, E, c) {
+  const { pts, cx, cy, kap, vperm, v, delta0, ddelta0, volantInit, rangement, prud } = c;
+  const N = pts.length, L = CONSTANTES.empattement, dMax = CONSTANTES.braquageMax;
+  const vmaxB = P.dir_vmax * Math.PI / 180;
+  // Trajectoire souhaitée : milieu de piste décalé (corde à l'intérieur, ouverture avant le virage, rangement au stand)
+  const ld = Math.max(P.dir_ld0, Math.min(60, P.dir_ld0 + P.dir_ldv * v));
+  const sat = (x) => Math.min(1, Math.abs(x) / P.kappa_ref);
+  const rx = new Float64Array(N), ry = new Float64Array(N), lim = new Float64Array(N);
+  let kFar = 0;
+  for (let i = N - 1; i >= 0; i--) {                       // plus forte courbure dans la portée d'anticipation, calculée de l'aval vers l'amont
+    kFar = 0;
+    for (let j = i; j < N && pts[j].s <= pts[i].s + 2.5 * ld + 15; j++) if (Math.abs(kap[j]) > Math.abs(kFar)) kFar = kap[j];
+    let ux = pts[i].dx - pts[i].gx, uy = pts[i].dy - pts[i].gy;
+    const larg = Math.hypot(ux, uy) || 1; ux /= larg; uy /= larg;
+    let f = P.ligne_int * Math.sign(kap[i]) * sat(kap[i]) - P.ligne_ext * Math.sign(kFar) * sat(kFar) * (1 - sat(kap[i]));
+    f = Math.max(-1, Math.min(1, f));
+    const demi = Math.max(0, larg / 2 - P.marge_bord - CONSTANTES.demiLargeur);
+    rx[i] = cx[i] + ux * (f * demi + rangement); ry[i] = cy[i] + uy * (f * demi + rangement);
+    lim[i] = demi;                                          // écart admissible au milieu de piste
+  }
+  const psi = new Float64Array(N);
+  for (let i = 0; i < N; i++) { const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1); psi[i] = Math.atan2(ry[b] - ry[a], rx[b] - rx[a]); }
+  // Horizon, paliers de commande
+  const NP = 24, NB = 6;
+  const H = Math.max(P.mpc_horizon, 25 / Math.max(v, 1));
+  const dtp = Math.min(H, 4) / NP;
+  const aMax = Math.max(8, (P.mu_sup * prud) * G + P.appui_sup * v * v);
+  const vplan = (s) => {
+    let i = 0; while (i < N - 1 && pts[i].s < s) i++;
+    return Math.max(2, Math.min(v, vperm[i]));
+  };
+  const kp = P.dir_kp, kd = P.dir_kd;
+  const u0 = E.mpcU0 ?? delta0;
+  const sortie = { chemin: null };
+  const cout = (u, garder) => {
+    let x = 0, y = 0, th = 0, d = delta0, dd = ddelta0, s = 0, j = 0, J = 0, uPrec = u0;
+    const nSous = Math.max(1, Math.ceil(dtp / 0.01)), hs = dtp / nSous;
+    if (garder) sortie.chemin = [];
+    for (let k = 0; k < NP; k++) {
+      const b = Math.min(NB - 1, Math.floor(k * NB / NP));
+      if (k === 0 || b !== Math.min(NB - 1, Math.floor((k - 1) * NB / NP))) { J += P.mpc_r_var * (u[b] - uPrec) ** 2 + 0.5 * u[b] * u[b]; uPrec = u[b]; }
+      const vk = vplan(s);
+      for (let q = 0; q < nSous; q++) {
+        let acc = kp * (u[b] - d) - kd * dd;
+        dd = Math.max(-vmaxB, Math.min(vmaxB, dd + acc * hs));
+        d = Math.max(-dMax, Math.min(dMax, d + dd * hs));
+        x += vk * Math.cos(th) * hs; y += vk * Math.sin(th) * hs; th += vk * Math.tan(d) / L * hs; s += vk * hs;
+      }
+      if (garder) sortie.chemin.push([x, y]);
+      let dj = (x - rx[j]) ** 2 + (y - ry[j]) ** 2;
+      while (j + 1 < N) { const dn = (x - rx[j + 1]) ** 2 + (y - ry[j + 1]) ** 2; if (dn < dj) { dj = dn; j++; } else break; }
+      if (j >= N - 1 && dj > 25) break;                      // au-delà de la portée des capteurs : plus d'information
+      const sn = Math.sin(psi[j]), cs = Math.cos(psi[j]);
+      const e = (x - rx[j]) * -sn + (y - ry[j]) * cs;
+      const eC = (x - cx[j]) * -sn + (y - cy[j]) * cs;
+      let ep = th - psi[j]; ep = Math.atan2(Math.sin(ep), Math.cos(ep));
+      const mur = Math.max(0, Math.abs(eC) - lim[j]);
+      const acc = Math.max(0, Math.abs(vk * vk * Math.tan(d) / L) - aMax);
+      J += P.mpc_q_lat * e * e + P.mpc_q_cap * ep * ep + P.mpc_mur * mur * mur + 0.02 * acc * acc;
+    }
+    return J;
+  };
+  const u = E.mpcU ? E.mpcU.slice() : new Float64Array(NB).fill(volantInit);
+  const eps = 0.01;
+  let J0 = cout(u);
+  for (let it = 0; it < P.mpc_iter; it++) {
+    for (let b = 0; b < NB; b++) {
+      const ub = u[b];
+      u[b] = ub + eps; const Jp = cout(u);
+      u[b] = ub - eps; const Jm = cout(u);
+      const g = (Jp - Jm) / (2 * eps), cu = (Jp - 2 * J0 + Jm) / (eps * eps);
+      let pas = cu > 1e-6 ? -g / cu : -Math.sign(g) * 0.1;
+      pas = Math.max(-0.3, Math.min(0.3, pas));
+      const nouveau = Math.max(-dMax, Math.min(dMax, ub + pas));
+      u[b] = nouveau; const Jn = cout(u);
+      if (Jn <= J0) J0 = Jn; else u[b] = ub;
+    }
+  }
+  cout(u, true);
+  E.mpcU = u; E.mpcU0 = u[0];
+  return { volant: u[0], chemin: sortie.chemin, cout: J0, ref: Array.from({ length: N }, (_, i) => [rx[i], ry[i]]) };
+}
+
 export function decider(cap, mes, P, E) {
   const pts = cap.points;
   const N = pts.length;
@@ -239,44 +330,28 @@ export function decider(cap, mes, P, E) {
   if (stands.actif && !stands.libere && stands.distLigne < 6 && v < 3) { frein = 1; gaz = 0; }       // arrêté sur la ligne
   if (stands.actif && stands.arrete) { frein = 1; gaz = 0; }
 
-  // Direction : visée d'un point du milieu de piste, décalé selon la trajectoire (corde, ouverture)
-  const ld = Math.max(P.dir_ld0, Math.min(60, P.dir_ld0 + P.dir_ldv * v));
-  let k1 = 0;
-  while (k1 < N - 2 && pts[k1].s < ld) k1++;
-  const t = Math.max(0, Math.min(1, (ld - pts[k1 - (k1 > 0 ? 1 : 0)].s) / Math.max(1e-6, pts[k1].s - pts[k1 - (k1 > 0 ? 1 : 0)].s)));
-  const k0 = k1 > 0 ? k1 - 1 : 0;
-  const lerp = (a, b) => a + (b - a) * (k1 > 0 ? t : 1);
-  const mx = lerp(cx[k0], cx[k1]), my = lerp(cy[k0], cy[k1]);
-  let ux = pts[k1].dx - pts[k1].gx, uy = pts[k1].dy - pts[k1].gy;
-  const larg = Math.hypot(ux, uy) || 1;
-  ux /= larg; uy /= larg;
-  const kAim = kap[k1];
-  let kFar = 0;
-  const sFar = 2.5 * ld + 15;
-  for (let i = k1; i < N && pts[i].s <= sFar; i++) if (Math.abs(kap[i]) > Math.abs(kFar)) kFar = kap[i];
-  const sat = (x) => Math.min(1, Math.abs(x) / P.kappa_ref);
-  let f = P.ligne_int * Math.sign(kAim) * sat(kAim) - P.ligne_ext * Math.sign(kFar) * sat(kFar) * (1 - sat(kAim));
-  f = Math.max(-1, Math.min(1, f));
-  const demi = Math.max(0, larg / 2 - P.marge_bord - CONSTANTES.demiLargeur);
-  // Stand : la voiture se range vers la droite de la baie, au plus près du garage, puis reprend l'axe de la voie après la ligne
+  // Direction : pilote prédictif (commande prédictive). Stand : la voiture se range vers la droite de la baie, au plus près du garage,
+  // puis reprend l'axe de la voie après la ligne.
   let rangement = 0;
   if (stands.actif && stands.rangement) {
     const dl = stands.distLigne;
     rangement = stands.rangement * (stands.libere ? Math.max(0, Math.min(1, (dl + 25) / 25)) : Math.max(0, Math.min(1, (60 - dl) / 35)));
   }
-  const ax = mx + ux * (f * demi + rangement), ay = my + uy * (f * demi + rangement);
-  const courbureVisee = 2 * ay / (ax * ax + ay * ay);
-  let volant = Math.atan(CONSTANTES.empattement * courbureVisee) * P.dir_gain;
-  volant = Math.max(-CONSTANTES.braquageMax, Math.min(CONSTANTES.braquageMax, volant));
+  const mpcInfo = directionPredictive(P, E, {
+    pts, cx, cy, kap, vperm, v, delta0: mes.delta ?? 0, ddelta0: mes.ddelta ?? 0, rangement, prud,
+    volantInit: Math.atan(CONSTANTES.empattement * kap[Math.min(3, N - 1)]),
+  });
+  let volant = Math.max(-CONSTANTES.braquageMax, Math.min(CONSTANTES.braquageMax, mpcInfo.volant));
   // Filtre passe-bas sur la consigne de volant (constante de temps dir_filtre) : atténue le bruit, ajoute du retard
   if (P.dir_filtre > 0 && E.volantFiltre !== undefined) volant = E.volantFiltre += (volant - E.volantFiltre) * mes.dt / (P.dir_filtre + mes.dt);
   else E.volantFiltre = volant;
+  const pointVise = mpcInfo.chemin[Math.min(mpcInfo.chemin.length - 1, 7)] || [0, 0];       // point de la trajectoire prédite, pour l'affichage
 
   // Cercle d'adhérence : ce que le volant demande latéralement n'est plus disponible pour accélérer (pas de pleins gaz tant que la voiture est braquée)
   const demLat = Math.min(1, Math.abs(v * v * Math.tan(volant) / CONSTANTES.empattement) / (P.mu_sup * G));
   gaz *= Math.sqrt(1 - demLat * demLat);
 
-  return { volant, gaz, frein, vref, besoin, plan: { vperm, vlim, kap }, visee: { x: ax, y: ay } };
+  return { volant, gaz, frein, vref, besoin, plan: { vperm, vlim, kap }, visee: { x: pointVise[0], y: pointVise[1] }, mpc: mpcInfo };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -691,7 +766,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
