@@ -116,7 +116,7 @@ function afficher(r, v, e) {
   const a = $("annonce");
   let msg = "";
   if (r.termine) msg = `Course terminée<br><small>${r.tours.length} tours en ${fmtTemps(r.t)}</small>`;
-  else if (e.arretPhase === "demande") msg = "Arrêt aux stands demandé…";
+  else if (e.arretPhase === "arret" && e.arretManuel) msg = e.arretChrono < v.P.arret_duree ? `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s` : "Au stand : appuyez sur « Arrêt au stand » pour repartir";
   else if (e.arretPhase === "arret") msg = `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s`;
   a.hidden = !msg; if (msg) a.innerHTML = msg;
 }
@@ -245,6 +245,9 @@ function boucle(maintenant) {
     const v = course.voitures[0], e = course.etats[0];
     v.couleurGomme = GOMMES[v.pneu].couleur;
     const r = course.resume();
+    const etatStand = course.voyantStand(0);
+    if ($("b-stand").dataset.etat !== etatStand) $("b-stand").dataset.etat = etatStand;
+    $("b-stand").disabled = r.termine;
     if (r.termine && !essaiEnregistre) { essaiEnregistre = true; pages.enregistrerEssai(course); }
     if (pageActive === "course" || vue.enVR) {
       afficher(r, v, e);
@@ -263,7 +266,8 @@ function boucle(maintenant) {
           vitesse: kmh(v.v), rapport: v.rapport, tour: `T${r.tourCourant}/${r.nbTours}`, temps: fmtTemps(r.tempsTour),
           meilleur: fmtTour(dm), usurePneu: Math.round(v.usurePneu * 100), couleurPneu: GOMMES[v.pneu].couleur,
           tfrein: Math.round(v.tempFrein), usureFrein: (v.usureFrein * 100).toFixed(1),
-          annonce: r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? `ARRÊT ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s` : e.arretPhase === "demande" ? "ARRÊT AUX STANDS" : "",
+          annonce: r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? (e.arretManuel && e.arretChrono >= v.P.arret_duree ? "AU STAND" : `ARRÊT ${Math.max(0, v.P.arret_duree - e.arretChrono).toFixed(1)} s`) : "",
+          stand: e.arretPhase === "arret" ? "fixe" : e.arretPhase === "demande" ? "clignote" : "",
         });
       }
     } else if (maintenant - dernierAffichageLourd > 150) {
@@ -284,6 +288,7 @@ function nouvelleCourse() {
 
 $("b-course").addEventListener("click", async () => { if (await confirmerSaisies()) nouvelleCourse(); });
 $("b-pause").addEventListener("click", () => { enPause = !enPause; $("b-pause").textContent = enPause ? "Reprendre" : "Pause"; });
+$("b-stand").addEventListener("click", () => { if (course) course.appuiStand(0); });
 $("vitesse").addEventListener("change", (e) => { facteur = Number(e.target.value); });
 $("vue").addEventListener("change", (e) => { modeVue = e.target.value; });
 window.addEventListener("keydown", (e) => {

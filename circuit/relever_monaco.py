@@ -48,6 +48,7 @@ VIRAGES = [
     ("Anthony Noghès", 195, -428),
 ]
 CHICANE_DEBUT, CHICANE_LONGUEUR, CHICANE_AMPLITUDE = 3.0, 58.0, 9.0   # m après la sortie du tunnel, m, m
+RAYON_EPINGLE = 7.0         # m, rayon d'axe visé pour la boucle de l'épingle du Grand Hôtel (largeur de piste : 1,7 × rayon au plus)
 RAYON_MINI = 12.0           # m, rayon minimal de l'axe (épingle du Grand Hôtel : environ 10 m)
 DEBUT_AVANT_VIRAGE = 25.0   # la ligne de départ est placée 25 m avant le point « départ »
 
@@ -297,10 +298,12 @@ def voie_des_stands(xs, ys, larg, cap, pas, total):
     Retourne les points de la voie pour les indices i0 … i0 + n − 1 (modulo n), ou None."""
     n = len(xs)
     L = total
-    s_a, s_b = 2722.0, 2832.0                  # début et fin de l'entrée (coupe de l'épingle)
+    dl = L - 3081.67                          # les abscisses ci-dessous ont été relevées pour un tour de 3 081,67 m
+    s_a, s_b = 2722.0 + dl, 2832.0 + dl                  # début et fin de l'entrée (coupe de l'épingle)
     s_c, s_d = L + 112.0, L + 168.0            # fin de la voie parallèle, puis arrivée sur le bord droit de la piste
     s_e, s_f = L + 218.0, L + 265.0            # sortie : voie de 3,6 m le long du bord droit, puis fusion avec la piste
-    DEC, LV, LS, DS = 12.3, 7.0, 3.6, 4.5      # décalage et largeur de la voie ; largeur et décalage de la voie de sortie
+    DEC, LV, LS, DS = 12.3, 7.0, 3.6, 4.5
+    BAIE = 2.2                                 # écart de la voiture vers la droite pour se garer devant le stand      # décalage et largeur de la voie ; largeur et décalage de la voie de sortie
     ia, ib, ic = int(s_a / pas), int(s_b / pas), int(s_f / pas)
     smooth = lambda t: t * t * (3 - 2 * t)
     nx, ny = np.cos(cap), -np.sin(cap)
@@ -320,7 +323,10 @@ def voie_des_stands(xs, ys, larg, cap, pas, total):
             w = larg[k] + (LV - larg[k]) * smooth(t)
             d = DEC * smooth(t)
         else:
-            if s <= s_c: d, w = DEC, LV
+            if s <= s_c:
+                # baie du stand : la voie s'élargit vers la droite (bord gauche fixe, voie rapide libre) ; l'axe s'y décale de BAIE m
+                e = smooth(min(1, max(0, (s - 2990 - dl) / 55))) * (1 - smooth(min(1, max(0, (s - 3110 - dl) / 50))))
+                d, w = DEC + BAIE * e, LV + 2 * BAIE * e
             elif s <= s_d:
                 t = smooth((s - s_c) / (s_d - s_c)); d, w = DEC + (DS - DEC) * t, LV + (LS - LV) * t
             elif s <= s_e: d, w = DS, LS
@@ -330,8 +336,8 @@ def voie_des_stands(xs, ys, larg, cap, pas, total):
         pts.append(q); lg.append(w); dec.append(d)
     pts = np.array(pts)
     return {"i0": ia, "n": ic - ia + 1, "x": pts[:, 0], "y": pts[:, 1], "largeur": lg, "decal": dec,
-            "s_entree": 2745.0, "s_sortie": L + 135.0, "limite": 60, "longueur": L + 135.0 - 2745.0,
-            "s_boxes": [2850.0, L + 70.0], "ouverture": [[s_a - 4, s_b + 4], [L + 125.0, s_f + 6]]}
+            "s_entree": 2745.0 + dl, "s_sortie": L + 135.0, "limite": 60, "longueur": L + 135.0 - 2745.0,
+            "s_boxes": [2850.0 + dl, L + 70.0], "ouverture": [[s_a - 4, s_b + 4], [L + 125.0, s_f + 6]]}
 
 
 def main():
@@ -369,6 +375,35 @@ def main():
         lisse = (1 - w[:, None]) * lisse + w[:, None] * fort
         fort = periodique_gauss(fort, 3.0)
     pts, total = reechantillonner(lisse, PAS)
+    # Épingle du Grand Hôtel : la boucle de la route est très serrée (rayon d'axe ~3 m) et irrégulière. On la remplace par deux
+    # alignements droits raccordés par un demi-cercle (rayon = demi-écart des deux branches, ~7 m), au même endroit : l'extérieur
+    # du virage devient un arc régulier et la chaussée garde sa pleine largeur.
+    ex, ey = next((x, y) for nom, x, y in VIRAGES if nom.startswith("Épingle"))
+    n0 = len(pts)
+    d1 = np.roll(pts, -1, 0) - pts
+    cp = np.arctan2(d1[:, 0], d1[:, 1])
+    dc = np.abs((cp - np.roll(cp, 1) + np.pi) % (2 * np.pi) - np.pi) / (np.hypot(*d1.T) + 1e-9)
+    cand = np.where(np.hypot(pts[:, 0] - ex, pts[:, 1] - ey) < 45)[0]
+    c = int(cand[np.argmax(dc[cand])])                       # sommet de la boucle
+    ia = c - int(round(24 / PAS))                              # sur la première branche, avant la boucle
+    if 5 < ia < c < n0 - 60:
+        A = pts[ia]
+        dirA = (pts[ia + 3] - pts[ia - 3]) / np.linalg.norm(pts[ia + 3] - pts[ia - 3])
+        gauche = np.array([-dirA[1], dirA[0]]) * (1 if dirA[0] * (pts[c] - A)[1] - dirA[1] * (pts[c] - A)[0] > 0 else -1)   # côté de la deuxième branche
+        T0 = 7.0                                               # alignement droit avant le demi-cercle
+        along = (pts[c:c + 80] - A) @ dirA
+        jb = int(np.argmax(along <= T0))                       # première branche de retour à l'abscisse T0
+        ib = c + jb
+        D = float((pts[ib] - A) @ gauche)
+        R = D / 2
+        Ap = A + dirA * T0
+        centre = Ap + gauche * R
+        droit = [A + dirA * t for t in np.arange(0, T0, PAS)]
+        arc = [centre + R * (-gauche * math.cos(th) + dirA * math.sin(th)) for th in np.linspace(0, math.pi, max(8, int(math.pi * R / PAS)))]
+        nouveau = np.array(droit + arc)
+        print(f"  épingle : branches écartées de {D:.1f} m, demi-cercle de rayon {R:.1f} m (boucle d'origine : {np.hypot(*d1[ia:ib].T).sum():.0f} m → {np.hypot(*np.diff(nouveau, axis=0).T).sum():.0f} m)")
+        pts = np.vstack([pts[:ia], nouveau, pts[ib:]])
+    pts, total = reechantillonner(pts, PAS)
     Z = charger_mnt()
     bats = json.loads((DONNEES / "batiment.geojson").read_text(encoding="utf-8"))["features"]
     pts, total = chicane(pts, Z, bats)
@@ -470,6 +505,16 @@ def main():
         zr = np.concatenate([zs, zs[[ids[k] for k in sup]]])
         lr = np.concatenate([larg, np.array(stands["largeur"])[sup] + 2.0])
         tr = np.concatenate([idx_t, np.zeros(len(sup), bool)])
+        # zone dégagée à droite de la voie parallèle (côté garages) : une route virtuelle, 14 m plus à droite, aplanit le terrain
+        # au niveau de la voie et écarte les bâtiments
+        par = [k for k in range(stands["n"]) if 12.25 <= stands["decal"][k] <= 15.0]
+        ncap = np.array([np.cos(cap[ids[k]]) for k in par]), np.array([-np.sin(cap[ids[k]]) for k in par])
+        vx = np.array(stands["x"])[par] + ncap[0] * 14.0
+        vy = np.array(stands["y"])[par] + ncap[1] * 14.0
+        xr, yr = np.concatenate([xr, vx]), np.concatenate([yr, vy])
+        zr = np.concatenate([zr, zs[[ids[k] for k in par]]])
+        lr = np.concatenate([lr, np.full(len(par), 16.0)])
+        tr = np.concatenate([tr, np.zeros(len(par), bool)])
         print(f"  voie des stands : {stands['s_entree']:.0f} → {stands['s_sortie']:.0f} m ({stands['longueur']:.0f} m de voie)")
 
     donnees = {

@@ -146,3 +146,30 @@ svg.schema { width: 100%; height: auto; background: var(--surface); border: 1px 
 .deux-col.arch { grid-template-columns: minmax(0, 5fr) minmax(14rem, 1fr); }
 .tableau.essais th:nth-child(-n+2), .tableau.essais td:nth-child(-n+2) { text-align: left; }
 .glossaire { columns: 22rem 2; column-gap: 2.5rem; max-width: 70rem; } .glossaire dt, .glossaire dd { break-inside: avoid; }
+
+/* Bouton « Arrêt au stand » : voyant éteint, clignotant (demandé, la voiture roule) ou allumé (à l'arrêt) */
+button.stand { display: inline-flex; align-items: center; gap: .5rem; }
+.voyant { width: .8rem; height: .8rem; border-radius: 50%; background: #9aa0a6; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+button.stand[data-etat=clignote] .voyant { animation: clignote .7s steps(1, end) infinite; }
+button.stand[data-etat=fixe] .voyant { background: #ff9d1c; box-shadow: 0 0 .6rem .15rem rgba(255,157,28,.75); }
+button.stand[data-etat=fixe] { border-color: #ff9d1c; }
+@keyframes clignote { 0%, 100% { background: #ff9d1c; box-shadow: 0 0 .6rem .15rem rgba(255,157,28,.75); } 50% { background: #9aa0a6; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); } }
+
+/* Page « Plan circuit » */
+.plan-svg { width: 100%; height: auto; background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); display: block; margin: .4rem 0; }
+.plan-svg text { fill: var(--texte); font-family: inherit; }
+.plan-svg .plan-num, .plan-svg .plan-eau { text-anchor: middle; }
+.plan-svg .plan-num { font-size: 9px; font-weight: 700; }
+.plan-svg .plan-nom { font-size: 14px; font-weight: 600; }
+.plan-svg .plan-pt { font-size: 11.5px; fill: var(--texte-2); }
+.plan-svg .plan-eau { font-size: 30px; font-style: italic; fill: #7aa7c7; }
+.plan-svg .plan-lieu { font-size: 12px; fill: var(--texte-2); font-style: italic; }
+.plan-legende { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: .2rem 0 .4rem; font-size: .9rem; }
+.plan-legende i { display: inline-block; width: 1.6rem; height: .5rem; border-radius: 3px; margin-right: .35rem; vertical-align: middle; }
+.plan-legende i.tun { background: repeating-linear-gradient(90deg, #1c1d21 0 6px, transparent 6px 10px); }
+.plan-corps { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(17rem, .85fr); gap: 0 1.5rem; align-items: start; }
+@media (max-width: 60rem) { .plan-corps { grid-template-columns: 1fr; } }
+.plan-liste { max-width: 40rem; }
+.plan-liste h3:first-child { margin-top: 0; }
+.plan-liste h3 { border-left: 6px solid; padding-left: .5rem; margin: 1rem 0 .3rem; }
+.plan-liste ul { margin: 0; padding-left: 1.1rem; } .plan-liste li span { color: var(--texte-2); }

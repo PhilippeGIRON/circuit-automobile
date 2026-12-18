@@ -33,6 +33,7 @@ L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue 
 
 | Page | Contenu |
 |---|---|
+| Plan circuit | plan du circuit : secteurs, 19 virages nommés, tunnel, voie des stands, position de la voiture |
 | Architecture | schéma-bloc du pilote (cliquable), rôle de l'ingénieur |
 | Capteurs | portée, résolution, lissage ; ce que voient les capteurs (vrais bords et bords mesurés), courbure estimée |
 | Direction | asservissement du 2e ordre de la colonne (Kp, Kd, vitesse limite, filtre) ; réponse à un échelon, diagramme de Bode, ωn, ζ, dépassement ; visée |

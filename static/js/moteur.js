@@ -177,13 +177,14 @@ export function decider(cap, mes, P, E) {
   }
   // Stands : limite de vitesse de la voie des stands et arrêt sur la ligne
   const stands = mes.stands;
+  const butee = new Uint8Array(N);                      // points au-delà de la ligne d'arrêt (butée du stand)
   if (stands.actif) {
     for (let i = 0; i < N; i++) {
       const avant = stands.distLigne - pts[i].s;        // distance du point à la ligne (négatif : au-delà)
       if (stands.libere) { if (avant > -stands.apres && avant < stands.entree) vlim[i] = Math.min(vlim[i], stands.vlimite); }
       else {
         if (avant < stands.entree) vlim[i] = Math.min(vlim[i], stands.vlimite);
-        if (avant <= 0.5) vlim[i] = 0;
+        if (avant <= 0.5) { vlim[i] = 0; butee[i] = 1; }
       }
     }
   }
@@ -206,10 +207,16 @@ export function decider(cap, mes, P, E) {
 
   // Freinage : décélération nécessaire pour respecter le plan en chaque point devant
   const v = mes.v;
+  const arretStand = stands.actif && !stands.libere;
   let besoin = 0;
+  const dispoPlan = Math.max(8, decelerationDispo(v, Math.abs(kap[0]), P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
   for (let i = 1; i < N; i++) {
     const s = pts[i].s - P.frein_anticip;
-    if (v > vperm[i] + 0.05) besoin = Math.max(besoin, (v * v - vperm[i] * vperm[i]) / (2 * Math.max(s, 1.5)));
+    if (v > vperm[i] + 0.05) {
+      const b = (v * v - vperm[i] * vperm[i]) / (2 * Math.max(s, 1.5));
+      if (arretStand && (butee[i] || vperm[i] < vlim[i] - 1e-6) && b < 0.6 * dispoPlan) continue;      // arrêt au stand : on roule jusqu'au dernier moment puis on freine franchement
+      besoin = Math.max(besoin, b);
+    }
   }
   const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / CONSTANTES.masse;
   let frein = 0, gaz = 0;
@@ -243,7 +250,13 @@ export function decider(cap, mes, P, E) {
   let f = P.ligne_int * Math.sign(kAim) * sat(kAim) - P.ligne_ext * Math.sign(kFar) * sat(kFar) * (1 - sat(kAim));
   f = Math.max(-1, Math.min(1, f));
   const demi = Math.max(0, larg / 2 - P.marge_bord - CONSTANTES.demiLargeur);
-  const ax = mx + ux * f * demi, ay = my + uy * f * demi;
+  // Stand : la voiture se range vers la droite de la baie, au plus près du garage, puis reprend l'axe de la voie après la ligne
+  let rangement = 0;
+  if (stands.actif && stands.rangement) {
+    const dl = stands.distLigne;
+    rangement = stands.rangement * (stands.libere ? Math.max(0, Math.min(1, (dl + 25) / 25)) : Math.max(0, Math.min(1, (60 - dl) / 35)));
+  }
+  const ax = mx + ux * (f * demi + rangement), ay = my + uy * (f * demi + rangement);
   const courbureVisee = 2 * ay / (ax * ax + ay * ay);
   let volant = Math.atan(CONSTANTES.empattement * courbureVisee) * P.dir_gain;
   volant = Math.max(-CONSTANTES.braquageMax, Math.min(CONSTANTES.braquageMax, volant));
@@ -562,6 +575,27 @@ export class Course {
     if (v.usurePneu * 100 >= P.arret_usure) this.demanderArret(e, `usure des pneus ${Math.round(v.usurePneu * 100)} % ≥ ${P.arret_usure} %`);
     else if (P.arret_tour > 0 && e.tourCourant === P.arret_tour) this.demanderArret(e, `arrêt programmé au tour ${P.arret_tour}`);
   }
+  // Bouton « Arrêt au stand » : un appui demande l'arrêt (à la première occasion) ; la voiture reste ensuite à l'arrêt jusqu'à un nouvel appui.
+  // Pendant la demande, un appui annule (tant que la voiture n'est pas dans la voie des stands).
+  appuiStand(i = 0) {
+    const e = this.etats[i], v = this.voitures[i];
+    if (e.arretPhase === "arret" && e.arretManuel) { e.liberer = true; return; }
+    if (e.arretPhase === "demande") {
+      if (!e.arretManuel) { e.arretManuel = true; e.liberer = false; return; }             // demande automatique : le joueur la garde en main
+      if (!this.pit || v.piste !== this.pit) {
+        e.arretPhase = "aucune"; e.arretDemande = false; e.arretManuel = false;
+        e.journal.push({ t: this.t, texte: "Arrêt au stand annulé" });
+      }
+      return;
+    }
+    if (e.arretPhase === "aucune" && !this.termine) { e.arretManuel = true; e.liberer = false; this.demanderArret(e, "demande du joueur"); }
+  }
+  // État du voyant : "" (éteint), "clignote" (demandé, la voiture roule), "fixe" (à l'arrêt au stand)
+  voyantStand(i = 0) {
+    const e = this.etats[i];
+    if (!e.arretManuel) return "";
+    return e.arretPhase === "arret" ? "fixe" : e.arretPhase === "demande" ? "clignote" : "";
+  }
   demanderArret(e, motif) {
     e.arretDemande = true; e.arretMotif = motif; e.arretPhase = "demande";
     e.journal.push({ t: this.t, texte: `Arrêt demandé : ${motif}` });
@@ -595,7 +629,7 @@ export class Course {
         const stands = {
           actif: possible && (e.arretPhase === "demande" || e.arretPhase === "arret" || e.arretPhase === "sortie"),
           distLigne: (L - v.s) % L || L, libere: e.arretPhase === "sortie", arrete: e.arretPhase === "arret",
-          entree: L - sEntree, apres: S ? S.s_sortie - L : 40, vlimite: S ? S.limite / 3.6 : 22.2,
+          rangement: this.pit ? 3.9 : 0, entree: L - sEntree, apres: S ? S.s_sortie - L : 40, vlimite: S ? S.limite / 3.6 : 22.2,
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
@@ -661,7 +695,8 @@ export class Course {
     }
     if (e.arretPhase === "arret") {
       e.arretChrono += dt;
-      if (e.arretChrono >= v.P.arret_duree) {
+      if (e.arretChrono >= v.P.arret_duree && (!e.arretManuel || e.liberer)) {
+        e.arretManuel = false; e.liberer = false;
         const avant = v.pneu, usure = v.usurePneu;
         v.pneu = v.P.pneu_arret; v.usurePneu = 0;
         e.arrets.push({ tour: e.tourCourant, t: this.t, avant, usure, apres: v.pneu, motif: e.arretMotif });

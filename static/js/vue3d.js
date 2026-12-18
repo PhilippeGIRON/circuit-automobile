@@ -562,22 +562,75 @@ export class Vue3D {
       mt.makeTranslation(t[0], t[2] + 3.6, -t[1]); icm.setMatrixAt(k, mt);
     });
     this.scene.add(itr, icm);
-    // garages côté port : bloc continu derrière la voie, façades alternées
-    const palette = [0xe7e2d6, 0xd7d9dc, 0xe3d0c0, 0xc9d3dc];
-    const ig = [];
-    for (let u = S.s_boxes[0]; u < L + S.s_boxes[1]; u += 12) ig.push(u);
-    const gar = new THREE.InstancedMesh(new THREE.BoxGeometry(5, 5.2, 11.4), new THREE.MeshLambertMaterial({ color: 0xffffff }), ig.length);
-    const q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
-    ig.forEach((u, k) => {
-      const i = idx(u) % n;
-      const nx = Math.cos(V.cap[i]), ny = -Math.sin(V.cap[i]);
-      const dec = V.largeur[i] / 2 + 3.2;
-      e.set(0, -V.cap[i], 0); q.setFromEuler(e);
-      mt.compose(aT(V.x[i] + nx * dec, V.y[i] + ny * dec, V.z[i] + 2.6), q, new THREE.Vector3(1, 1, 1));
-      gar.setMatrixAt(k, mt);
-      gar.setColorAt(k, col.set(palette[k % palette.length]));
-    });
-    this.scene.add(gar);
+    // Le stand (un seul pour l'instant) : garage en retrait, à droite de la baie où la voiture se range (la voie s'y élargit vers la droite,
+    // la voie rapide reste libre à gauche). La voiture s'arrête à l'abscisse L − 4,5 m, au centre de la baie.
+    {
+      const u = L - 4.5, k = idx(u) % n;
+      const nx = Math.cos(V.cap[k]), ny = -Math.sin(V.cap[k]), fx = Math.sin(V.cap[k]), fy = Math.cos(V.cap[k]);
+      const pos = (lat, along) => [V.x[k] + nx * lat + fx * along, V.y[k] + ny * lat + fy * along];
+      const rep = new THREE.Group();
+      const [bx, by] = pos(V.largeur[k] / 2 + 3.1, 0);
+      rep.position.copy(aT(bx, by, V.z[k])); rep.rotation.y = -V.cap[k];
+      // repère local : x vers la droite (le fond du garage est à +x, l'ouverture à −x), z le long de la voie (−z : devant), y vers le haut
+      const mur = new THREE.MeshLambertMaterial({ color: 0xe9ebed }), beton = new THREE.MeshLambertMaterial({ color: 0xcfcfca });
+      const boite = (mat, lx, ly, lz, x, y, z) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(lx, ly, lz), mat);
+        m.position.set(x, y, z); rep.add(m); return m;
+      };
+      const flat = (c) => new THREE.MeshBasicMaterial({ color: c });
+      const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
+      const D = 6, LG = 12, H = 5;                                    // profondeur (x), longueur (z), hauteur
+      // coque extérieure : dessus, fond, côtés, façade percée d'une grande ouverture (9,2 m × 3,8 m)
+      boite(beton, D + 0.4, 0.3, LG + 0.4, 0, H + 0.15, 0);
+      boite(mur, 0.25, H, LG, D / 2, H / 2, 0);
+      for (const c of [-1, 1]) boite(mur, D, H, 0.25, 0, H / 2, c * LG / 2);
+      for (const c of [-1, 1]) boite(beton, 0.3, H, 1.4, -D / 2, H / 2, c * (LG / 2 - 0.7));
+      boite(beton, 0.3, H - 3.8, 9.2, -D / 2, 3.8 + (H - 3.8) / 2, 0);
+      boite(flat(0xd8232a), 0.18, 0.7, 10.6, -D / 2 - 0.2, 4.35, 0);   // bandeau de l'écurie
+      boite(lam(0xb9bcc0), 0.1, 0.4, 9.2, -D / 2 + 0.2, 3.55, 0);        // tablier du rideau métallique relevé
+      // sol, plafond, lumière
+      boite(lam(0xc9ced2), D - 0.3, 0.06, LG - 0.3, 0, 0.03, 0);
+      for (let k2 = -4; k2 <= 4; k2 += 2) boite(flat(0xf2c500), D - 0.3, 0.07, 0.12, 0, 0.032, k2 * 1.25);   // bandes de sol jaunes
+      boite(lam(0x9aa0a6), D - 0.4, 0.06, LG - 0.4, 0, H - 0.05, 0);
+      for (const z of [-4, 0, 4]) for (const x of [-1.2, 1.2]) boite(flat(0xfff6d8), 0.3, 0.05, 3, x, H - 0.1, z);   // rampes lumineuses
+      for (const z of [-4, 0, 4]) {
+        const pl = new THREE.PointLight(0xfff1d6, 7, 14, 1.6);
+        pl.position.set(0, H - 0.8, z); rep.add(pl);
+      }
+      // fond : panneau de l'écurie, établi, armoires à outils
+      boite(flat(0xd8232a), 0.05, 1.5, 9, D / 2 - 0.15, 3.2, 0);
+      boite(flat(0xffffff), 0.06, 0.3, 4.5, D / 2 - 0.17, 3.2, 0);
+      boite(lam(0x2b2f36), 0.7, 0.08, 4.2, D / 2 - 0.55, 0.95, 2.6);                         // établi
+      boite(lam(0x777c82), 0.6, 0.9, 4.0, D / 2 - 0.55, 0.45, 2.6);
+      for (const z of [-4.8, -3.4]) {
+        boite(lam(0xc01f26), 0.7, 1.6, 1.2, D / 2 - 0.5, 0.8, z);                              // armoires à outils
+        boite(lam(0x2a2c30), 0.72, 0.05, 1.22, D / 2 - 0.5, 1.62, z);
+        for (const y of [0.35, 0.8, 1.25]) boite(lam(0xe5e5e5), 0.04, 0.05, 1.0, D / 2 - 0.86, y, z);   // poignées de tiroirs
+      }
+      // pneus : piles et râtelier sur le côté
+      const gomme = new THREE.MeshLambertMaterial({ color: 0x17181a }), bande = new THREE.MeshBasicMaterial({ color: 0xf2c500 });
+      for (const [x, z] of [[1.4, -5.1], [2.2, -5.1], [1.4, 5.1], [2.2, 5.1]]) {
+        for (let h = 0; h < 4; h++) {
+          const t = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.38, 16), gomme);
+          t.position.set(x, 0.2 + h * 0.4, z); rep.add(t);
+        }
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.365, 0.365, 0.04, 16), bande);
+        b.position.set(x, 1.65, z); rep.add(b);
+      }
+      // cric roulant, bac à pneus chauffés (couvertures), lampe d'atelier
+      boite(lam(0xd8232a), 0.5, 0.25, 1.4, -0.8, 0.2, 3.7);
+      boite(lam(0x3a3d42), 0.18, 0.7, 0.18, -0.8, 0.5, 3.7);
+      boite(lam(0x34373c), 0.9, 0.5, 1.6, 1.5, 0.28, 0.2);
+      boite(flat(0xd8232a), 0.92, 0.05, 1.62, 1.5, 0.55, 0.2);
+      this.scene.add(rep);
+      // emplacement d'arrêt tracé au sol, devant le garage : rectangle blanc de 5,4 m × 3,2 m centré sur la voiture
+      const trait = (lat, along, lx, lz) => {
+        const [x, y] = pos(lat, along);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(lx, 0.02, lz), mat(0xffffff, { polygonOffsetFactor: -8 }));
+        m.position.copy(aT(x, y, V.z[k] + 0.06)); m.rotation.y = -V.cap[k]; this.scene.add(m);
+      };
+      trait(3.9 - 1.6, 0, 0.14, 5.4); trait(3.9 + 1.6, 0, 0.14, 5.4); trait(3.9, -2.7, 3.2, 0.14); trait(3.9, 2.7, 3.2, 0.14);
+    }
   }
 
   // Surface lissée passant par des sections rectangulaires arrondies (z croissant) : fuselage, nez, pontons
@@ -868,6 +921,12 @@ export class Vue3D {
     g.fillStyle = d.couleurPneu; g.beginPath(); g.arc(300, 192, 10, 0, 7); g.fill();
     g.fillStyle = "#fff"; g.fillText(`pneus ${d.usurePneu} %`, 318, 200);
     g.fillStyle = "#9aa4b2"; g.fillText(`freins ${d.tfrein} °C · ${d.usureFrein} %`, 268, 238);
+    // voyant d'arrêt au stand (en haut à droite) : clignote tant que l'arrêt est demandé, fixe à l'arrêt
+    if (d.stand) {
+      const allume = d.stand === "fixe" || Math.floor(performance.now() / 350) % 2 === 0;
+      g.fillStyle = allume ? "#ff9d1c" : "#3a3326"; g.beginPath(); g.arc(468, 38, 24, 0, 7); g.fill();
+      g.fillStyle = allume ? "#2a1700" : "#7a6a4a"; g.font = "bold 18px system-ui"; g.textAlign = "center"; g.fillText("STAND", 468, 45);
+    }
     if (d.annonce) { g.fillStyle = "rgba(0,0,0,.8)"; g.fillRect(0, 70, 512, 90); g.fillStyle = "#ffd24a"; g.textAlign = "center"; g.font = "bold 38px system-ui"; g.fillText(d.annonce, 256, 125); }
     this.textureTableau.needsUpdate = true;
   }

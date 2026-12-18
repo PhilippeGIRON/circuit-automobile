@@ -30,6 +30,14 @@ function virageBandes(X) {
 export const PAGES = [
   { id: "course", titre: "Course", court: "Course" },
 
+  // ---------------------------------------------------------------------------------------------------------- plan du circuit
+  {
+    id: "plan", titre: "Plan du circuit", court: "Plan circuit", sections: [],
+    resume: "Le Grand Prix de Monaco : les 19 virages, les trois secteurs, le tunnel, la voie des stands. Le point rouge est la voiture.",
+    html: () => "",
+    figures: [{ id: "plan", titre: "Plan (le nord est en haut)", live: true, html: true, dessiner: ([el], { X }) => dessinerPlan(el, X) }],
+  },
+
   // ---------------------------------------------------------------------------------------------------------- architecture
   {
     id: "architecture", titre: "Architecture du pilote", court: "Architecture", sections: [],
@@ -477,6 +485,92 @@ export const PAGES = [
     html: () => VOCABULAIRE,
   },
 ];
+
+// ----------------------------------------------------------------------------------------------------------------------------------
+// Plan du circuit : tracé (secteurs en couleur), numéros et noms des virages, tunnel, ligne d'arrivée, voie des stands, voiture
+// ----------------------------------------------------------------------------------------------------------------------------------
+// s : abscisse sur le tour (m) ; dir : côté où écrire le nom (vecteur est/nord) ; n : numéro(s) du ou des virages
+const LIEUX = [
+  { n: "1", nom: "Sainte-Dévote", s: 184, dir: [-1, -0.3], note: "freinage à angle droit après la ligne de départ" },
+  { n: "2", nom: "Beau Rivage", s: 280, dir: [-1, 0.2], note: "montée rapide" },
+  { n: "3", nom: "Massenet", s: 849, dir: [-1, 0.3], note: "long gauche avant la place" },
+  { n: "4", nom: "Casino", s: 880, dir: [1, -0.3], note: "droite devant le Casino de Monte-Carlo" },
+  { n: "5", nom: "Mirabeau Haute", s: 1061, dir: [-1, 0.6], note: "" },
+  { n: "6", nom: "Épingle du Fairmont", s: 1162, dir: [-0.8, -1], note: "anciennement Loews / Grand Hôtel, le virage le plus lent de la F1" },
+  { n: "7", nom: "Mirabeau Bas", s: 1238, dir: [0.2, 1], note: "" },
+  { n: "8", nom: "Portier", s: 1284, dir: [1, 0.4], note: "entrée du tunnel" },
+  { n: "9", nom: "Tunnel", s: 1470, dir: [1, 0.3], note: "courbe rapide sous le Fairmont" },
+  { n: "10-11", nom: "Nouvelle Chicane", s: 1700, dir: [0.2, -1], note: "gros freinage à la sortie du tunnel" },
+  { n: "12", nom: "Tabac", s: 2134, dir: [1, 0.5], note: "" },
+  { n: "13-14", nom: "Louis Chiron", s: 2205, dir: [1, 0], note: "entrée de la Piscine" },
+  { n: "15-16", nom: "Chicane de la Piscine", s: 2296, dir: [1, -0.2], note: "" },
+  { n: "17-18", nom: "La Rascasse", s: 2651, dir: [1, 0.5], note: "" },
+  { n: "19", nom: "Antony Noghès", s: 2737, dir: [0, -1], note: "retour sur la ligne droite des stands" },
+];
+const SECTEURS = [{ nom: "Secteur 1", a: 0, b: 990, c: "#2f6fdf" }, { nom: "Secteur 2", a: 990, b: 1790, c: "#e0801f" }, { nom: "Secteur 3", a: 1790, b: 1e9, c: "#2e9e5b" }];
+
+function dessinerPlan(el, X) {
+  const piste = X.piste, v = X.voiture();
+  if (!el.dataset.pret) {
+    el.dataset.pret = "1";
+    const N = piste.n, L = piste.L;
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (let i = 0; i < N; i++) { x0 = Math.min(x0, piste.x[i]); x1 = Math.max(x1, piste.x[i]); y0 = Math.min(y0, piste.y[i]); y1 = Math.max(y1, piste.y[i]); }
+    const m = 95;
+    x0 -= m + 25; x1 += m; y0 -= 75; y1 += 40;
+    el.cadre = { x0, y1 };
+    const px = (x) => (x - x0).toFixed(1), py = (y) => (y1 - y).toFixed(1);
+    const chemin = (a, b) => {
+      let d = "";
+      for (let s = a; s <= Math.min(b, L); s += 4) { const p = piste.point(s); d += (d ? "L" : "M") + px(p.x) + " " + py(p.y); }
+      return d;
+    };
+    let svg = `<svg id="plan-svg" class="plan-svg" viewBox="0 0 ${(x1 - x0).toFixed(0)} ${(y1 - y0).toFixed(0)}" role="img" aria-label="Plan du circuit de Monaco">`;
+    svg += `<text class="plan-eau" x="${px(x0 + (x1 - x0) * 0.62)}" y="${py(y0 + (y1 - y0) * 0.35)}">Port Hercule</text>`;
+    for (const sc of SECTEURS) svg += `<path d="${chemin(sc.a, sc.b)}" fill="none" stroke="${sc.c}" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round"/>`;
+    if (piste.tunnel) svg += `<path d="${chemin(piste.tunnel.debut, piste.tunnel.fin)}" fill="none" stroke="#1c1d21" stroke-width="5" stroke-dasharray="9 7"/>`;
+    // voie des stands
+    const S = piste.stands;
+    if (S) {
+      let d = "";
+      for (let k = 0; k < S.n; k++) d += (k ? "L" : "M") + px(S.x[k]) + " " + py(S.y[k]);
+      svg += `<path d="${d}" fill="none" stroke="#8d949c" stroke-width="5" stroke-linejoin="round"/>`;
+      const e = piste.point(S.s_entree), sa = piste.point(S.s_sortie), st = piste.point(piste.L - 5);
+      const k0 = Math.round((piste.L - 5) / piste.pas) - S.i0;
+      const stand = { x: S.x[Math.min(S.n - 1, Math.max(0, k0))], y: S.y[Math.min(S.n - 1, Math.max(0, k0))] };
+      svg += `<circle cx="${px(stand.x)}" cy="${py(stand.y)}" r="5" fill="#ff9d1c" stroke="#fff" stroke-width="1.5"/>`;
+      svg += `<text class="plan-pt" x="${px(stand.x + 14)}" y="${py(stand.y - 28)}" text-anchor="start">Stand</text>`;
+      svg += `<text class="plan-pt" x="${px(e.x - 40)}" y="${py(e.y - 18)}" text-anchor="end">Entrée des stands</text>`;
+      svg += `<text class="plan-pt" x="${px(sa.x - 14)}" y="${py(sa.y + 8)}" text-anchor="end">Sortie des stands</text>`;
+    }
+    // ligne de départ et d'arrivée
+    const d0 = piste.point(0), nx = Math.cos(d0.cap), ny = -Math.sin(d0.cap);
+    svg += `<line x1="${px(d0.x - nx * 11)}" y1="${py(d0.y - ny * 11)}" x2="${px(d0.x + nx * 11)}" y2="${py(d0.y + ny * 11)}" stroke="#111" stroke-width="3.5" stroke-dasharray="2.5 2.5"/>`;
+    svg += `<text class="plan-pt" x="${px(d0.x - 24)}" y="${py(d0.y)}" text-anchor="end">Départ / arrivée</text>`;
+    svg += `<text class="plan-pt" x="${px(d0.x - 24)}" y="${py(d0.y - 18)}" text-anchor="end" opacity=".7">Boulevard Albert 1er</text>`;
+    // virages
+    for (const l of LIEUX) {
+      const p = piste.point(l.s), dist = 26, ax = p.x + l.dir[0] * dist, ay = p.y + l.dir[1] * dist;
+      const ancre = l.dir[0] > 0.25 ? "start" : l.dir[0] < -0.25 ? "end" : "middle";
+      svg += `<line x1="${px(p.x)}" y1="${py(p.y)}" x2="${px(ax)}" y2="${py(ay)}" stroke="#555" stroke-width="1"/>`;
+      svg += `<circle cx="${px(p.x)}" cy="${py(p.y)}" r="${l.n.length > 2 ? 12.5 : 7.5}" fill="#fff" stroke="#222" stroke-width="1.4"/>`;
+      svg += `<text class="plan-num" style="font-size:${l.n.length > 2 ? 7.5 : 9}px" x="${px(p.x)}" y="${(Number(py(p.y)) + 3).toFixed(1)}">${l.n}</text>`;
+      svg += `<text class="plan-nom" x="${px(ax + (ancre === "start" ? 3 : ancre === "end" ? -3 : 0))}" y="${(Number(py(ay)) + (l.dir[1] > 0.5 ? -3 : l.dir[1] < -0.5 ? 12 : 4)).toFixed(1)}" text-anchor="${ancre}">${l.nom}</text>`;
+    }
+    svg += `<circle id="plan-voiture" r="7" fill="#d8232a" stroke="#fff" stroke-width="2" cx="0" cy="0"/>`;
+    svg += "</svg>";
+    const leg = SECTEURS.map((sc) => `<span><i style="background:${sc.c}"></i>${sc.nom}</span>`).join("") + '<span><i class="tun"></i>Tunnel</span><span><i style="background:#8d949c"></i>Voie des stands</span>';
+    const tab = (a, b) => LIEUX.filter((l) => l.s >= a && l.s < b).map((l) => `<li><b>${l.n}</b> ${l.nom}${l.note ? ` <span>— ${l.note}</span>` : ""}</li>`).join("");
+    const parSecteur = SECTEURS.map((sc, k) => `<div><h3 style="border-color:${sc.c}">${sc.nom}${["", " — descente vers le port et le tunnel", " — le port et la Rascasse"][k] || " — montée vers le Casino"}</h3><ul>${tab(sc.a, sc.b)}</ul></div>`);
+    el.innerHTML = `<div class="plan-legende">${leg}</div><div class="plan-corps">${svg}<div class="plan-liste">${parSecteur.join("")}</div></div>`;
+  }
+  const c = el.querySelector("#plan-voiture");
+  if (c && v) {
+    const cad = el.cadre;
+    c.setAttribute("cx", (v.x - cad.x0).toFixed(1));
+    c.setAttribute("cy", (cad.y1 - v.y).toFixed(1));
+  }
+}
 
 // ----------------------------------------------------------------------------------------------------------------------------------
 // Vocabulaire
