@@ -2,6 +2,8 @@
 // Repère du monde : x est, y nord, z haut ; Three.js : (x, z, -y).
 import * as THREE from "../vendor/three.module.js";
 
+// Hauteur des yeux du pilote au-dessus du sol (m) : assis très bas, le haut des roues avant est à peine sous les yeux
+const HAUTEUR_YEUX = 0.8;
 const aT = (x, y, z) => new THREE.Vector3(x, z, -y);
 
 function toileAsphalte() {
@@ -702,19 +704,21 @@ export class Vue3D {
       { z: -2.6, w: 0.26, h: 0.17, yc: 0.26 }, { z: -1.8, w: 0.32, h: 0.19, yc: 0.28 }, { z: -1.1, w: 0.4, h: 0.21, yc: 0.3 },
     ], rouge));
     // aileron avant : plan principal, deux volets étagés, plaques d'extrémité à bord supérieur incliné
-    cockpit.add(boite(1.95, 0.025, 0.42, carbone, 0, 0.1, -3.82));
-    cockpit.add(boite(1.8, 0.022, 0.26, carbone, 0, 0.16, -3.72, 0.2));
-    cockpit.add(boite(1.55, 0.02, 0.18, rougeSombre, 0, 0.215, -3.64, 0.3));
+    cockpit.add(boite(2.12, 0.022, 0.46, carbone, 0, 0.09, -3.82));
+    cockpit.add(boite(2.02, 0.02, 0.3, rouge, 0, 0.15, -3.72, 0.15));
+    cockpit.add(boite(1.9, 0.02, 0.22, rouge, 0, 0.2, -3.64, 0.25));
+    cockpit.add(boite(1.74, 0.018, 0.16, rouge, 0, 0.245, -3.58, 0.35));
     for (const c of [-1, 1]) {
-      cockpit.add(boite(0.025, 0.26, 0.62, rouge, c * 0.98, 0.17, -3.78));
-      cockpit.add(boite(0.02, 0.03, 0.3, blanc, c * 0.98, 0.3, -3.9));
+      cockpit.add(boite(0.025, 0.34, 0.72, rouge, c * 1.06, 0.2, -3.78));            // grandes plaques d'extrémité
+      cockpit.add(boite(0.025, 0.04, 0.5, carbone, c * 1.05, 0.03, -3.8));          // patin
+      cockpit.add(boite(0.02, 0.03, 0.3, carbone, c * 1.05, 0.38, -3.92));
       cockpit.add(boite(0.05, 0.05, 0.34, carbone, c * 0.18, 0.12, -3.5));          // pylônes
       // bras de suspension avant : deux triangles vers chaque roue
-      cockpit.add(barre([c * 0.22, 0.28, -2.7], [c * 0.82, 0.33, -2.55], 0.014, carbone));
-      cockpit.add(barre([c * 0.22, 0.28, -2.3], [c * 0.82, 0.33, -2.45], 0.014, carbone));
-      cockpit.add(barre([c * 0.22, 0.15, -2.75], [c * 0.82, 0.2, -2.55], 0.014, carbone));
-      cockpit.add(barre([c * 0.22, 0.15, -2.35], [c * 0.82, 0.2, -2.45], 0.014, carbone));
-      cockpit.add(boite(0.28, 0.1, 0.35, carbone, c * 0.88, 0.33, -2.5));            // conduit de frein
+      cockpit.add(barre([c * 0.22, 0.28, -2.7], [c * 0.9, 0.37, -2.55], 0.014, carbone));
+      cockpit.add(barre([c * 0.22, 0.28, -2.3], [c * 0.9, 0.37, -2.45], 0.014, carbone));
+      cockpit.add(barre([c * 0.22, 0.15, -2.75], [c * 0.9, 0.22, -2.55], 0.014, carbone));
+      cockpit.add(barre([c * 0.22, 0.15, -2.35], [c * 0.9, 0.22, -2.45], 0.014, carbone));
+      cockpit.add(boite(0.28, 0.1, 0.35, carbone, c * 0.96, 0.37, -2.5));            // conduit de frein
     }
     this.cockpit = cockpit;
     gr.add(cockpit);
@@ -722,21 +726,21 @@ export class Vue3D {
     // --- Roues : pneu arrondi (lathe), flanc coloré selon la gomme, jante et écrou central ---
     this.roues = []; this.rouesToutes = [];
     const rouePart = (x, z, avant) => {
-      const R = avant ? 0.33 : 0.35, W = avant ? 0.36 : 0.46, cote = Math.sign(x);
+      const R = avant ? 0.36 : 0.37, W = avant ? 0.38 : 0.48, cote = Math.sign(x);   // diamètres 720 et 740 mm, comme les monoplaces récentes
       const pivot = new THREE.Group();
       pivot.position.set(x, R, z);
       const tourne = new THREE.Group();
       const demi = W / 2, r = R, ep = 0.07;
-      const profil = [[0.2, -demi], [r - ep, -demi], [r - 0.02, -demi + 0.03], [r, -demi + 0.08], [r, demi - 0.08],
-        [r - 0.02, demi - 0.03], [r - ep, demi], [0.2, demi]].map(([a, b]) => new THREE.Vector2(a, b));
+      const profil = [[0.22, -demi], [r - ep, -demi], [r - 0.02, -demi + 0.03], [r, -demi + 0.08], [r, demi - 0.08],
+        [r - 0.02, demi - 0.03], [r - ep, demi], [0.22, demi]].map(([a, b]) => new THREE.Vector2(a, b));
       const pneu = new THREE.Mesh(new THREE.LatheGeometry(profil, 28), noir);
       pneu.rotation.z = Math.PI / 2;
-      const jante = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, W - 0.04, 20), alu);
+      const jante = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, W - 0.04, 20), alu);
       jante.rotation.z = Math.PI / 2;
       const ext = cote * (demi + 0.002);
       const bague = new THREE.Mesh(new THREE.TorusGeometry(r - 0.075, 0.012, 6, 28), this.matGomme);
       bague.rotation.y = Math.PI / 2; bague.position.x = ext - cote * 0.004;
-      const disque = new THREE.Mesh(new THREE.CircleGeometry(0.19, 20), carbone);       // cache de jante
+      const disque = new THREE.Mesh(new THREE.CircleGeometry(0.21, 20), rouge);         // cache de jante
       disque.rotation.y = cote * Math.PI / 2; disque.position.x = ext + cote * 0.004;
       const ecrou = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 8), jaune);
       ecrou.rotation.z = Math.PI / 2; ecrou.position.x = ext + cote * 0.012;
@@ -753,11 +757,11 @@ export class Vue3D {
       this.rouesToutes.push({ tourne, R });
       if (avant) this.roues.push(pivot);
     };
-    rouePart(-0.95, -2.5, true); rouePart(0.95, -2.5, true);
-    rouePart(-0.97, 1.5, false); rouePart(0.97, 1.5, false);
+    rouePart(-1.02, -2.5, true); rouePart(1.02, -2.5, true);
+    rouePart(-0.98, 1.5, false); rouePart(0.98, 1.5, false);
 
     // --- Carrosserie : « corps » est toujours visible (pontons, plancher, ailerons, roues arrière), « exterieur » seulement
-    // dans la vue de derrière (dessus du fuselage fermé, casque, halo), « habitacle » seulement depuis le cockpit ---
+    // dans la vue de derrière (dessus du fuselage fermé, casque), « habitacle » seulement depuis le cockpit ---
     const corps = new THREE.Group();
     const ext = new THREE.Group();
     // fuselage : dessus fermé devant et autour du pilote (vue de derrière), capot moteur effilé derrière (toujours)
@@ -771,14 +775,14 @@ export class Vue3D {
     // pontons : entrée d'air à l'avant, flancs creusés vers l'arrière
     for (const c of [-1, 1]) {
       corps.add(this.lofter([
-        { z: -0.9, w: 0.34, h: 0.3, yc: 0.36, dx: c * 0.55 }, { z: -0.4, w: 0.42, h: 0.4, yc: 0.4, dx: c * 0.56 },
-        { z: 0.4, w: 0.44, h: 0.38, yc: 0.4, dx: c * 0.55 }, { z: 1.1, w: 0.3, h: 0.26, yc: 0.36, dx: c * 0.45 }, { z: 1.6, w: 0.14, h: 0.14, yc: 0.3, dx: c * 0.32 },
+        { z: -0.95, w: 0.36, h: 0.32, yc: 0.4, dx: c * 0.55 }, { z: -0.4, w: 0.5, h: 0.5, yc: 0.45, dx: c * 0.58 },
+        { z: 0.3, w: 0.52, h: 0.48, yc: 0.43, dx: c * 0.58 }, { z: 1.0, w: 0.36, h: 0.3, yc: 0.35, dx: c * 0.48 }, { z: 1.65, w: 0.16, h: 0.16, yc: 0.27, dx: c * 0.32 },
       ], rouge));
-      corps.add(boite(0.28, 0.2, 0.03, noir, c * 0.55, 0.38, -0.91));              // entrée d'air du radiateur
+      corps.add(boite(0.3, 0.2, 0.03, noir, c * 0.58, 0.4, -0.96));              // entrée d'air du radiateur
       corps.add(boite(0.02, 0.3, 0.5, rougeSombre, c * 0.78, 0.26, -0.65));         // déflecteur
       // aileron arrière : plaques d'extrémité
-      corps.add(boite(0.025, 0.55, 0.6, rouge, c * 0.55, 0.92, 2.0));
-      corps.add(boite(0.02, 0.04, 0.3, blanc, c * 0.55, 1.2, 1.95));
+      corps.add(boite(0.025, 0.62, 0.62, rouge, c * 0.62, 0.95, 2.0));
+      corps.add(boite(0.02, 0.04, 0.3, carbone, c * 0.62, 1.27, 1.95));
       // bras de suspension arrière
       corps.add(barre([c * 0.2, 0.3, 1.25], [c * 0.88, 0.36, 1.5], 0.016, carbone));
       corps.add(barre([c * 0.2, 0.3, 1.75], [c * 0.88, 0.36, 1.5], 0.016, carbone));
@@ -792,29 +796,19 @@ export class Vue3D {
     corps.add(boite(0.9, 0.03, 0.5, noir, 0, 0.12, -1.45));
     // prise d'air derrière la tête du pilote, ailette sur le capot moteur
     corps.add(this.lofter([
-      { z: 0.22, w: 0.22, h: 0.3, yc: 0.9 }, { z: 0.7, w: 0.26, h: 0.32, yc: 0.84 }, { z: 1.25, w: 0.12, h: 0.2, yc: 0.7 },
+      { z: 0.6, w: 0.22, h: 0.3, yc: 0.9 }, { z: 0.98, w: 0.26, h: 0.32, yc: 0.84 }, { z: 1.4, w: 0.12, h: 0.2, yc: 0.7 },
     ], rouge, { seg: 12 }));
-    corps.add(boite(0.012, 0.2, 0.05, noir, 0, 0.9, 0.2));                        // ouverture de la prise d'air
+    corps.add(boite(0.012, 0.2, 0.05, noir, 0, 0.9, 0.58));                        // ouverture de la prise d'air
     corps.add(boite(0.02, 0.3, 1.2, rouge, 0, 0.66, 1.3, 0.0));                    // ailette du capot
-    // halo : arceau en tube devant le pilote avec un montant central
-    const courbe = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.27, 0.62, -0.05), new THREE.Vector3(-0.3, 0.8, -0.35), new THREE.Vector3(-0.12, 0.96, -0.68),
-      new THREE.Vector3(0.12, 0.96, -0.68), new THREE.Vector3(0.3, 0.8, -0.35), new THREE.Vector3(0.27, 0.62, -0.05),
-    ]);
-    const halo = new THREE.Group();
-    halo.add(new THREE.Mesh(new THREE.TubeGeometry(courbe, 24, 0.014, 8), carbone));
-    halo.add(barre([0, 0.95, -0.68], [0, 0.62, -0.96], 0.016, carbone));
-    this.halo = halo;
-    gr.add(halo);
     // pilote : casque blanc à visière sombre, volant
     const casque = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), new THREE.MeshPhongMaterial({ color: 0xf6f6f6, shininess: 90 }));
-    casque.position.set(0, 0.84, -0.05); casque.scale.set(0.95, 1, 1.15);
+    casque.position.set(0, 0.72, -0.05); casque.scale.set(0.95, 1, 1.15);
     const visiere = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.1), new THREE.MeshPhongMaterial({ color: 0x14171c, shininess: 120 }));
-    visiere.position.set(0, 0.85, -0.18);
+    visiere.position.set(0, 0.73, -0.18);
     ext.add(casque, visiere);
     // aileron arrière : plan principal, volet supérieur (DRS), « beam wing » et feu de pluie
-    corps.add(boite(1.1, 0.03, 0.34, carbone, 0, 0.8, 2.0));
-    corps.add(boite(1.1, 0.025, 0.26, rougeSombre, 0, 1.05, 2.02, 0.35));
+    corps.add(boite(1.24, 0.03, 0.34, carbone, 0, 0.8, 2.0));
+    corps.add(boite(1.24, 0.025, 0.26, rouge, 0, 1.05, 2.02, 0.35));
     corps.add(boite(0.9, 0.02, 0.2, carbone, 0, 0.5, 2.25));
     corps.add(boite(0.12, 0.4, 0.04, carbone, 0, 0.62, 2.0));
     corps.add(boite(0.05, 0.09, 0.02, new THREE.MeshBasicMaterial({ color: 0xff2020 }), 0, 0.52, 2.3));
@@ -837,26 +831,31 @@ export class Vue3D {
   }
 
   // Baquet : tout ce qui entoure le pilote quand on est dans la voiture (parois du monocoque, bourrelet, siège, appui-tête,
-  // harnais, tablier devant le volant). Repère de la voiture : x droite, y haut, -z devant ; les yeux sont à (0 ; 0,92 ; 0).
+  // harnais, tablier devant le volant). Repère de la voiture : x droite, y haut, -z devant ; les yeux sont à (0 ; 0,8 ; 0).
   construireHabitacle(gr, { boite, barre }) {
     const hab = new THREE.Group();
     const D = THREE.DoubleSide;
-    const paroi = new THREE.MeshLambertMaterial({ color: 0x15171b, side: D });
     const coussin = new THREE.MeshLambertMaterial({ color: 0x2b2e35 });
-    const sangle = new THREE.MeshLambertMaterial({ color: 0xb01018 });
     const rouge = new THREE.MeshPhongMaterial({ color: 0xc8161d, shininess: 70, side: D });
+    // Parois du baquet : le flanc de la carrosserie lui-même, rouge, dans la ligne du tablier et du capot moteur (profil vu de côté : z, hauteur).
+    // Pas de bourrelet ni de panneau sombre sur les côtés.
+    const profil = [[-0.72, 0.55], [-0.55, 0.6], [-0.38, 0.64], [0.2, 0.65], [0.62, 0.75], [0.62, 0.3], [-0.72, 0.3]];
+    const forme = new THREE.Shape();
+    profil.forEach(([z, y], k) => (k ? forme.lineTo(-z, y) : forme.moveTo(-z, y)));   // x local = -z de la voiture (nez vers -Z)
     for (const c of [-1, 1]) {
-      hab.add(boite(0.02, 0.26, 1.75, paroi, c * 0.285, 0.62, -0.22));            // parois intérieures du monocoque
-      hab.add(boite(0.045, 0.03, 1.62, coussin, c * 0.29, 0.745, -0.17));           // bourrelet de l'ouverture
-      hab.add(boite(0.012, 0.5, 1.6, rouge, c * 0.322, 0.5, -0.2));               // flanc extérieur (vu par-dessus le bourrelet)
+      const g = new THREE.ExtrudeGeometry(forme, { depth: 0.03, bevelEnabled: false });
+      const m = new THREE.Mesh(g, rouge);
+      m.rotation.y = Math.PI / 2;                                                       // extrusion vers +x
+      m.position.set(c * 0.3 - 0.015, 0, 0);
+      hab.add(m);
     }
-    const siege = boite(0.46, 0.66, 0.08, coussin, 0, 0.56, 0.36); siege.rotation.x = 0.3;
+    const siege = boite(0.46, 0.4, 0.08, coussin, 0, 0.42, 0.4); siege.rotation.x = 0.3;      // dossier bas : s'arrête sous les épaules, la tête peut partir en arrière
     hab.add(siege);
     hab.add(boite(0.46, 0.04, 1.15, coussin, 0, 0.22, -0.18));                    // assise
-    hab.add(boite(0.6, 0.7, 0.05, paroi, 0, 0.45, 0.62));                         // cloison arrière
+    hab.add(boite(0.6, 0.7, 0.05, rouge, 0, 0.45, 0.62));                         // cloison arrière
     // tablier : dessus du fuselage devant le volant, avec la prise de la colonne de direction
     hab.add(this.lofter([
-      { z: -1.1, w: 0.4, h: 0.21, yc: 0.3 }, { z: -0.9, w: 0.5, h: 0.32, yc: 0.45 }, { z: -0.62, w: 0.58, h: 0.26, yc: 0.5 },
+      { z: -1.1, w: 0.4, h: 0.21, yc: 0.3 }, { z: -0.9, w: 0.5, h: 0.32, yc: 0.45 }, { z: -0.62, w: 0.6, h: 0.26, yc: 0.5 },
     ], rouge));
     this.habitacle = hab;
     gr.add(hab);
@@ -883,7 +882,7 @@ export class Vue3D {
     pivot.add(volant);
     const support = new THREE.Group();
     support.add(pivot);
-    support.position.set(0, 0.5, -0.5);
+    support.position.set(0, 0.45, -0.5);
     support.rotation.x = -0.45;
     interieur.add(support);
     this.volant3d = pivot;
@@ -892,9 +891,9 @@ export class Vue3D {
     this.toileTableau.width = 512; this.toileTableau.height = 256;
     this.textureTableau = new THREE.CanvasTexture(this.toileTableau);
     this.textureTableau.colorSpace = THREE.SRGBColorSpace;
-    const tableau = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.2), new THREE.MeshBasicMaterial({ map: this.textureTableau }));
-    tableau.position.set(0, 0.7, -0.8);
-    tableau.rotation.x = -0.5;
+    const tableau = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.14), new THREE.MeshBasicMaterial({ map: this.textureTableau }));
+    tableau.position.set(0, 0.75, -0.85);       // au-dessus du bord du tablier (0,63 m) : rien ne le cache
+    tableau.rotation.x = -0.45;
     interieur.add(tableau);
     // Appui-tête et arceau : repères autour de la tête
     interieur.visible = false;
@@ -1038,7 +1037,7 @@ export class Vue3D {
   construireFantome() {
     const g = new THREE.Group();
     this.matGommeF = new THREE.MeshBasicMaterial({ color: 0xf2c200, transparent: true, opacity: 0.5, depthWrite: false });
-    for (const partie of [this.cockpit, this.corps, this.exterieur, this.halo]) {
+    for (const partie of [this.cockpit, this.corps, this.exterieur]) {
       if (!partie) continue;
       const c = partie.clone(true);
       c.visible = true;
@@ -1090,17 +1089,16 @@ export class Vue3D {
     this.exterieur.visible = !cockpit;
     this.corps.visible = !cockpit || vr;         // pontons et plancher : dans le casque seulement (sur l'écran ils cachent la vue)
     this.habitacle.visible = cockpit;           // le baquet entoure le pilote, dans le casque comme sur l'écran (vue subjective)
-    this.halo.visible = !cockpit || vr;
     this.interieur.visible = vr;
     this.cockpit.visible = true;
     const pl = this.plateforme;
     if (vr) {
-      pl.position.set(0, 0.92, 0); pl.rotation.set(0, 0, 0);     // la tête bouge dans le casque : on ne touche pas à la caméra
+      pl.position.set(0, HAUTEUR_YEUX, 0); pl.rotation.set(0, 0, 0);     // la tête bouge dans le casque : on ne touche pas à la caméra
     } else {
       this.camera.fov = cockpit ? 85 : 62;
       this.camera.updateProjectionMatrix();
       this.camera.position.set(0, 0, 0); this.camera.rotation.set(0, 0, 0);
-      if (cockpit) { pl.position.set(0, 0.92, 0); pl.rotation.set(0, 0, 0); }
+      if (cockpit) { pl.position.set(0, HAUTEUR_YEUX, 0); pl.rotation.set(0, 0, 0); }
       else { pl.position.set(0, 2.4, 7.5); pl.rotation.set(-0.12, 0, 0); }
     }
     // Ambiance du tunnel : la lumière baisse progressivement sur 30 m après l'entrée (adaptation de l'œil) et remonte à la sortie
