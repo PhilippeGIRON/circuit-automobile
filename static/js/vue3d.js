@@ -924,7 +924,13 @@ export class Vue3D {
       g.fillStyle = allume ? "#ff9d1c" : "#3a3326"; g.beginPath(); g.arc(468, 38, 24, 0, 7); g.fill();
       g.fillStyle = allume ? "#2a1700" : "#7a6a4a"; g.font = "bold 18px system-ui"; g.textAlign = "center"; g.fillText("STAND", 468, 45);
     }
-    if (d.annonce) { g.fillStyle = "rgba(0,0,0,.8)"; g.fillRect(0, 70, 512, 90); g.fillStyle = "#ffd24a"; g.textAlign = "center"; g.font = "bold 38px system-ui"; g.fillText(d.annonce, 256, 125); }
+    if (d.annonce) {                                 // l'annonce est réduite pour tenir dans la largeur de l'afficheur ; une 2e ligne facultative donne un détail (écart)
+      g.fillStyle = "rgba(0,0,0,.8)"; g.fillRect(0, 70, 512, 90); g.fillStyle = "#ffd24a"; g.textAlign = "center";
+      let taille = 38; g.font = `bold ${taille}px system-ui`;
+      while (taille > 18 && g.measureText(d.annonce).width > 488) { taille -= 2; g.font = `bold ${taille}px system-ui`; }
+      g.fillText(d.annonce, 256, d.annonce2 ? 112 : 125);
+      if (d.annonce2) { g.fillStyle = "#fff"; g.font = "bold 28px system-ui"; g.fillText(d.annonce2, 256, 148); }
+    }
     this.textureTableau.needsUpdate = true;
   }
 
@@ -1000,6 +1006,8 @@ export class Vue3D {
       const r = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 16), noir);
       r.rotation.z = Math.PI / 2; r.position.set(sx * 0.95, 0.36, z); g.add(r);
     }
+    const rouge = mat(new THREE.MeshBasicMaterial({ color: 0xff2020 }));            // feux arrière : la voiture se repère de loin dans le tunnel
+    for (const sx of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.05), rouge); f.position.set(sx * 0.62, 0.7, 2.36); g.add(f); }
     this.feuxCommissaire = [0, 1].map((k) => {
       const m = mat(new THREE.MeshBasicMaterial({ color: 0xff9a00 }));
       const o = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.22), m);

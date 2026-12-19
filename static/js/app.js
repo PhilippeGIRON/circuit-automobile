@@ -133,6 +133,14 @@ function tuile(k, valeur, detail = "", usure = null) {
 }
 
 let dernierNbTours = -1, dernierNbJournal = -1, dernierAffichageLourd = 0;
+// Distance (m, le long de la piste) à la voiture de commissaire quand elle est devant
+function ecartCommissaire(v) {
+  const sc = course.commissaire, L = piste.L;
+  if (!sc) return 0;
+  let d = sc.s - v.s;
+  if (d < -L / 2) d += L; else if (d > L / 2) d -= L;
+  return Math.max(0, d);
+}
 function afficher(r, v, e) {
   $("h-vitesse").textContent = kmh(v.v);
   $("h-rapport").textContent = v.rapport;
@@ -153,7 +161,7 @@ function afficher(r, v, e) {
     `<span>Freins ${Math.round(v.tempFrein)} °C · usure ${(v.usureFrein * 100).toFixed(1)} %</span>`;
   const a = $("annonce");
   let msg = "";
-  if (r.suivi) msg = course.commissaire?.suit ? "Tour de suivi : la voiture de commissaire ouvre la route" : "Voiture de commissaire aux stands : la course démarre à la ligne";
+  if (r.suivi) msg = course.commissaire?.suit ? `Tour de suivi : la voiture de commissaire ouvre la route<br><small>${Math.round(ecartCommissaire(v))} m devant</small>` : "Voiture de commissaire aux stands : la course démarre à la ligne";
   else if (r.termine) msg = `Course terminée<br><small>${r.tours.length} tours en ${fmtTemps(r.t)}</small>`;
   else if (e.arretPhase === "arret" && e.arretManuel) msg = e.arretChrono < v.P.arret_duree ? `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s` : "Au stand : appuyez sur « Arrêt au stand » pour repartir";
   else if (e.arretPhase === "arret") msg = `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s`;
@@ -347,7 +355,8 @@ function boucle(maintenant) {
           vitesse: kmh(v.v), rapport: v.rapport, tour: r.suivi ? "SUIVI" : `T${r.tourCourant}/${r.nbTours}`, temps: fmtTemps(r.tempsTour),
           meilleur: fmtTour(dm), usurePneu: Math.round(v.usurePneu * 100), couleurPneu: GOMMES[v.pneu].couleur,
           tfrein: Math.round(v.tempFrein), usureFrein: (v.usureFrein * 100).toFixed(1),
-          annonce: r.suivi ? (course.commissaire?.suit ? "SUIVEZ LA VOITURE DE COMMISSAIRE" : "DÉPART À LA LIGNE") : r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? (e.arretManuel && e.arretChrono >= v.P.arret_duree ? "AU STAND" : `ARRÊT ${Math.max(0, v.P.arret_duree - e.arretChrono).toFixed(1)} s`) : "",
+          annonce2: r.suivi && course.commissaire?.suit ? `${Math.round(ecartCommissaire(v))} m devant` : "",
+          annonce: r.suivi ? (course.commissaire?.suit ? "SUIVEZ LE COMMISSAIRE" : "DÉPART À LA LIGNE") : r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? (e.arretManuel && e.arretChrono >= v.P.arret_duree ? "AU STAND" : `ARRÊT ${Math.max(0, v.P.arret_duree - e.arretChrono).toFixed(1)} s`) : "",
           stand: e.arretPhase === "arret" ? "fixe" : e.arretPhase === "demande" ? "clignote" : "",
         });
       }
