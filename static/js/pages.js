@@ -362,12 +362,14 @@ export const PAGES = [
       "<b>Économie de données</b> : seuls les virages prononcés sont retenus. Une ligne droite n'apprend rien sur l'adhérence ; la mémoire reste petite (quelques centaines de cases au plus).",
       "<b>Premier tour</b> : une case n'est relue qu'à partir du tour suivant son écriture. Le pilote découvre la piste en la parcourant : au premier tour, il n'a rien en mémoire.",
       "<b>Anticipation</b> : avant un virage où il a déjà saturé, le pilote applique à son plan de vitesse l'adhérence mémorisée (corrigée de l'usure des pneus depuis). Il freine plus tôt, sans attendre de saturer à nouveau. L'estimation en direct (page « Vitesse ») ne réagit qu'<i>après</i> la saturation, la mémoire agit <i>avant</i>.",
+      "<b>Freinage et usure des freins</b> : en freinant, le pilote compare la décélération mesurée à celle que la pédale devrait donner. Le rapport (efficacité du freinage) est noté case par case, dans les zones de freinage. Des garnitures et des disques usés freinent moins : la mémoire corrige l'efficacité notée de l'usure survenue depuis (la loi d'usure est connue du pilote), et le pilote en tient compte de deux façons : il commence à freiner plus tôt (plan de vitesse) et appuie davantage sur la pédale (anticipation) au lieu d'attendre l'écart de vitesse.",
       "<b>Oubli</b> : si le pilote passe prudemment, il n'observe plus de saturation et n'apprend plus rien. Sa méfiance s'estompe alors peu à peu : il retente la limite. C'est le compromis entre prudence et exploration.",
     ],
     experiences: [
       "Ajoutez 15 % de perte d'adhérence (page « Perturbations »), avec puis sans mémoire. Regardez les contacts, tour par tour : où ont-ils lieu ? Pourquoi le premier tour ne change-t-il pas ?",
       "Montez « Oubli » à 0,3 : la mémoire s'efface vite et le pilote retente la limite. Que devient le nombre de contacts sur 5 tours ?",
       "Mettez « Zone d'influence » à 0 : le contact revient-il à l'épingle ? Pourquoi une case voisine d'un virage informe-t-elle sur la suivante ?",
+      "Page « Freinage » : mettez « Usure des freins au départ » à 100 %, avec puis sans mémoire. Comparez les temps au tour et la carte d'efficacité du freinage. Pourquoi le pilote sans mémoire va-t-il plus vite… et pourquoi est-ce moins sûr ? (indice : il arrive plus vite que prévu au début des virages.)",
       "Passez « Virage prononcé : rayon maximal » à 400 m : combien de cases la mémoire retient-elle maintenant ? Qu'y gagne-t-on, qu'y perd-on ?",
     ],
     figures: [
@@ -375,6 +377,11 @@ export const PAGES = [
         id: "carte-mem", titre: "Le carnet de piste : adhérence retenue case par case", live: true, hauteur: 220,
         aide: "Abscisse de la piste en abscisse, facteur d'adhérence mémorisé en ordonnée (1 : rien à signaler). Chaque barre est une case en mémoire ; les zones vides ne sont pas mémorisées.",
         dessiner: ([c], { X }) => dessinerMemoire(c, X),
+      },
+      {
+        id: "carte-frein", titre: "Le carnet de piste : efficacité du freinage case par case", live: true, hauteur: 200,
+        aide: "Même abscisse. 1 : les freins font ce qu'attend la pédale. Plus bas : freins usés, chauds, ou adhérence réduite en virage.",
+        dessiner: ([c], { X }) => dessinerMemoire(c, X, true),
       },
       { id: "liste-mem", titre: "Virages mémorisés", live: true, html: true, dessiner: ([el], { X }) => { el.innerHTML = listeMemoire(X); } },
     ],
@@ -384,10 +391,14 @@ export const PAGES = [
     resume: "Freiner coûte de la chaleur : l'ingénieur doit planifier le freinage assez tôt pour tenir compte de l'adhérence, sans surchauffer ni user les disques.",
     notions: [
       "<b>Distance de freinage</b> : d = ∫ v dv / a. L'appui aérodynamique rend la décélération possible plus forte à grande vitesse.",
+      "<b>Agressivité</b> : le pilote choisit la part de la décélération maximale qu'il ose utiliser. À 1, il freine le plus tard possible, à la limite des pneus et des freins : 4 à 5 g à grande vitesse, jusqu'à 800 °C aux disques. À 0, il freine tôt et doucement (environ 1,5 g). Entre les deux, le temps au tour diminue mais la marge d'erreur aussi.",
+      "<b>Freinage tardif</b> : il ne s'agit pas de freiner plus fort partout, mais de rouler plus longtemps à pleine vitesse puis de freiner franchement. La pédale est d'abord enfoncée à fond, puis relâchée peu à peu : l'appui aérodynamique diminue avec la vitesse, donc la décélération possible aussi.",
       "<b>Anticipation</b> : freiner plus tôt donne une marge de sécurité, mais rallonge la durée de freinage (temps perdu).",
       "<b>Échauffement</b> : toute l'énergie cinétique perdue chauffe les disques. Au-delà de la température de ménagement, le pilote freine plus tôt et moins fort : une règle de prévention.",
     ],
     experiences: [
+      "Faites varier l'« Agressivité du pilote » de 0 à 1 par pas de 0,25 : relevez le temps au tour, la décélération maximale (figure en direct) et la température des freins. À partir de quelle valeur les contacts apparaissent-ils ?",
+      "Avec une agressivité de 0,7, ajoutez 50 ms de retard de commande (page « Perturbations »). Puis baissez l'agressivité à 0,3 : le même retard devient-il supportable ? Pourquoi ?",
       "Mettez le freinage planifié à 1,05 : à quels virages la marge devient-elle négative (courbe rouge au-dessus de la verte) ?",
       "Observez la température des freins sur un tour complet, puis baissez le seuil de ménagement à 600 °C.",
     ],
@@ -398,11 +409,12 @@ export const PAGES = [
         dessiner: ([c], { p }) => {
           const vf = 60 / 3.6, vs = [], plan = [], ant = [], reel = [];
           const mR = 1 + p.pert_masse / 100;
-          const decPlan = (v) => decelerationDispo(v, 0, p, p.prudence, 0);
+          const fAgr = 0.35 + 0.65 * p.agressivite;
+          const decPlan = (v) => decelerationDispo(v, 0, p, p.prudence, 0) * fAgr;
           const decReel = (v) => {
             const mu = muReel(p), adh = mu * (G + appuiReel(mR) * v * v);
             const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / (CONSTANTES.masse * mR);
-            return Math.min(CONSTANTES.freinMax / (CONSTANTES.masse * mR), adh) + trainee;
+            return Math.min(CONSTANTES.freinMax * Voiture.efficaciteFrein((p.frein_usure_depart || 0) / 100) / (CONSTANTES.masse * mR), adh) + trainee;
           };
           const dist = (v0, f) => { let d = 0, v = vf; const dv = 0.5; while (v < v0) { d += v * dv / f(v + dv / 2); v += dv; } return d; };
           for (let k = 100; k <= 330; k += 10) { vs.push(k); const v0 = k / 3.6; plan.push(dist(v0, decPlan)); ant.push(dist(v0, decPlan) + p.frein_anticip); reel.push(dist(v0, decReel)); }
@@ -881,36 +893,37 @@ function tableRegles(X) {
     `<p class="lecture">Prudence effective : <b>${fr(e.prudence, 2)}</b> (réglage de base ${fr(P.prudence, 2)}). Réglages enregistrés, en vigueur dans la course.</p>`;
 }
 
-function memoireVoiture(X) {
+function memoireVoiture(X, freins = false) {
   const v = X.voiture(), M = v.E?.memoire;
-  if (!M || !M.cases.size) return null;
+  if (!M || !(freins ? M.freins?.size : M.cases.size)) return null;
   const pas = v.P.mem_pas, L = X.course().piste.L;
-  const cases = [...M.cases.entries()].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ s: k * pas, ...e }));
+  const cases = [...(freins ? M.freins : M.cases).entries()].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ s: k * pas, ...e }));
   return { pas, L, cases };
 }
 
-function dessinerMemoire(canvas, X) {
+function dessinerMemoire(canvas, X, freins = false) {
   const { g, w, h } = preparer(canvas);
   g.clearRect(0, 0, w, h);
   g.fillStyle = css("--surface"); g.fillRect(0, 0, w, h);
   g.font = "12px system-ui, sans-serif"; g.fillStyle = css("--texte-2");
-  const m = memoireVoiture(X);
-  if (!m) { g.fillText("Rien en mémoire : le pilote n'a pas encore parcouru de virage prononcé (ou la mémoire est désactivée).", 10, 20); return; }
+  const m = memoireVoiture(X, freins);
+  if (!m) { g.fillText(freins ? "Rien en mémoire : le pilote n'a pas encore freiné (ou la mémoire est désactivée)." : "Rien en mémoire : le pilote n'a pas encore parcouru de virage prononcé (ou la mémoire est désactivée).", 10, 20); return; }
   const x0 = 44, x1 = w - 10, y0 = 26, y1 = h - 30, fmin = 0.4;
-  const X_ = (s) => x0 + (s / m.L) * (x1 - x0), Y_ = (f) => y1 - ((f - fmin) / (1.05 - fmin)) * (y1 - y0);
+  const X_ = (s) => x0 + (s / m.L) * (x1 - x0), Y_ = (f) => y1 - ((f - fmin) / (1.1 - fmin)) * (y1 - y0);
   g.strokeStyle = css("--bord"); g.fillStyle = css("--texte-3");
   for (const f of [0.5, 0.75, 1]) { g.beginPath(); g.moveTo(x0, Y_(f)); g.lineTo(x1, Y_(f)); g.stroke(); g.fillText(fr(f, 2), 6, Y_(f) + 4); }
   for (let s = 0; s <= m.L; s += 500) { g.fillText(`${s} m`, X_(s) - 12, h - 10); }
   const tour = X.etat().tourCourant ?? 1;
   const lw = Math.max(2, (m.pas / m.L) * (x1 - x0));
   for (const e of m.cases) {
-    g.fillStyle = e.adh < 0.97 ? COULEURS.rouge : COULEURS.vert;
+    const val = freins ? e.rho : e.adh;
+    g.fillStyle = val < 0.97 ? COULEURS.rouge : COULEURS.vert;
     g.globalAlpha = e.tour >= tour ? 0.35 : 1;                 // case écrite pendant le tour en cours : pas encore relue
-    g.fillRect(X_(e.s), Y_(e.adh), lw, y1 - Y_(e.adh));
+    g.fillRect(X_(e.s), Y_(val), lw, y1 - Y_(val));
   }
   g.globalAlpha = 1;
   const v = X.voiture(); g.strokeStyle = COULEURS.bleu; g.lineWidth = 2; g.beginPath(); g.moveTo(X_(v.s), y0); g.lineTo(X_(v.s), y1); g.stroke(); g.lineWidth = 1;
-  g.fillStyle = css("--texte-2"); g.fillText(`${m.cases.length} cases en mémoire (≈ ${fr(m.cases.length * 7 / 1024, 1)} ko) · rouge : adhérence réduite · pâle : écrit pendant ce tour · trait bleu : la voiture`, x0, 14);
+  g.fillStyle = css("--texte-2"); g.fillText(`${m.cases.length} cases en mémoire (≈ ${fr(m.cases.length * 7 / 1024, 1)} ko) · rouge : ${freins ? "freinage réduit" : "adhérence réduite"} · pâle : écrit pendant ce tour · trait bleu : la voiture`, x0, 14);
 }
 
 function listeMemoire(X) {

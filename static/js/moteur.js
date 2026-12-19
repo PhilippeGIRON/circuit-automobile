@@ -192,6 +192,29 @@ export function memoriserCircuit(P, E, mes) {
       e.kap = c.kap; e.vit = c.vSomme / c.n; e.acc = c.acc; e.usureP = c.usureP; e.usureF = c.usureF; e.tour = c.tour; e.passages++;
     }
   };
+  // Sensation de freinage : décélération mesurée / décélération attendue de la pédale (matériel nominal, plafonnée par l'adhérence supposée). Les cases de
+  // freinage sont distinctes des cases de virage et ne sont écrites que là où le pilote freine franchement.
+  M.freins ??= new Map();
+  const fermerFrein = () => {
+    const f = M.freinCour; M.freinCour = null;
+    if (!f || f.n < 4) return;
+    const obs = Math.max(0.3, Math.min(1.1, f.somme / f.n));
+    const e = M.freins.get(f.b);
+    if (!e) M.freins.set(f.b, { rho: obs, usureF: f.usureF, tour: f.tour, passages: 1 });
+    else { e.rho += P.mem_poids * (obs - e.rho); e.usureF = f.usureF; e.tour = f.tour; e.passages++; }
+  };
+  if (M.freinCour && M.freinCour.b !== b) fermerFrein();
+  const pedale = mes.frein ?? 0;
+  const stable = Math.abs(pedale - (M.pedalePrec ?? 0)) < 0.03;           // pédale stable : la mesure n'est pas faussée par les transitoires
+  M.pedalePrec = pedale;
+  if (pedale > 0.08 && mes.v > 15 && stable) {
+    const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * mes.v * mes.v / CONSTANTES.masse + CONSTANTES.roulement * G;
+    const adh = P.mu_sup * (mes.rapportGomme ?? 1) * (G + P.appui_sup * mes.v * mes.v), lat = Math.abs(mes.accLat ?? 0);
+    const capAdh = 0.9 * Math.sqrt(Math.max(1, adh * adh - lat * lat));            // cercle d'adhérence : l'accélération latérale réduit ce qui reste pour freiner
+    const attendue = Math.min(pedale * CONSTANTES.freinMax / CONSTANTES.masse, capAdh);
+    const f = M.freinCour ??= { b, n: 0, somme: 0, usureF: 0, tour: mes.tour };
+    f.n++; f.somme += (-(mes.accLong ?? 0) - trainee) / Math.max(1, attendue); f.usureF = mes.usureFrein; f.tour = mes.tour;
+  }
   if (M.cour && M.cour.b !== b) fermer();
   const kc = Math.abs(Math.tan(mes.delta ?? 0)) / CONSTANTES.empattement;
   if (kc < 1 / P.mem_rayon || mes.v < 4) return;
@@ -205,6 +228,21 @@ export function memoriserCircuit(P, E, mes) {
     c.info = true;
     if (mesuree / demande < P.adh_est_seuil) { c.adhSat = c.sat ? Math.min(c.adhSat, mesuree / cap) : mesuree / cap; c.sat = true; c.adhSat = Math.max(P.adh_est_min, Math.min(1, c.adhSat)); }
   }
+}
+
+// Facteur d'efficacité du freinage que la mémoire attribue à une abscisse devant la voiture (1 : rien en mémoire), corrigé de l'usure des freins
+// depuis l'écriture. La plus mauvaise case voisine compte, comme pour l'adhérence.
+function facteurFreinMemoire(P, E, mes, sRel) {
+  const M = E.memoire;
+  if (!M || !M.freins) return 1;
+  const L = mes.L, b0 = Math.floor((((mes.s + sRel) % L + L) % L) / P.mem_pas), R = Math.round(P.mem_voisinage / P.mem_pas), nb = Math.floor(L / P.mem_pas) + 1;
+  let f = 1;
+  for (let k = -R; k <= R; k++) {
+    const e = M.freins.get(((b0 + k) % nb + nb) % nb);
+    if (!e || e.tour >= mes.tour) continue;
+    f = Math.min(f, e.rho * Voiture.efficaciteFrein(mes.usureFrein) / Voiture.efficaciteFrein(e.usureF));
+  }
+  return Math.max(0.4, Math.min(1, f));
 }
 
 // Facteur d'adhérence que la mémoire attribue à une abscisse devant la voiture (1 : rien en mémoire). Corrigé de l'usure des pneus depuis l'écriture.
@@ -345,12 +383,13 @@ export function decider(cap, mes, P, E) {
   const { cx, cy, kap } = milieuEtCourbure(pts, P.cap_lissage);
 
   // Plan de vitesse : limite en virage, lissée, puis passe arrière pour le freinage
-  const vlim = new Float64Array(N), fm = new Float64Array(N), pm = new Float64Array(N);
+  const vlim = new Float64Array(N), fm = new Float64Array(N), pm = new Float64Array(N), fb = new Float64Array(N);
   const coupe = 1 - 0.35 * P.ligne_int;
   for (let i = 0; i < N; i++) {
     let kmax = 0;
     for (let j = Math.max(0, i - 1); j <= Math.min(N - 1, i + 1); j++) kmax = Math.max(kmax, Math.abs(kap[j]));
     fm[i] = P.mem_actif === "oui" ? facteurMemoire(P, E, mes, pts[i].s) : 1;
+    fb[i] = P.mem_actif === "oui" ? facteurFreinMemoire(P, E, mes, pts[i].s) : 1;
     pm[i] = mes.prudence * Math.min(E.adh, fm[i]);          // prudence du point : adhérence estimée et mémoire du circuit
     vlim[i] = vitesseVirage(kmax * coupe, P, pm[i], vmaxP);
   }
@@ -374,13 +413,19 @@ export function decider(cap, mes, P, E) {
     const vcible = Math.max(0, mes.v + dv.vitesseRel + 0.5 * reste);
     for (let i = 0; i < Math.min(N, 12); i++) vlim[i] = Math.min(vlim[i], Math.max(vcible, 5));
   }
+  const fAgr = 0.35 + 0.65 * P.agressivite;              // part de la décélération maximale que le pilote ose utiliser : 35 % (très prudent) à 100 % (freinage limite)
   const vperm = new Float64Array(N);
   vperm[N - 1] = vlim[N - 1];
   for (let i = N - 2; i >= 0; i--) {
     const ds = pts[i + 1].s - pts[i].s;
     const k = Math.max(Math.abs(kap[i]), Math.abs(kap[i + 1]));
     const vn = vperm[i + 1];
-    const a = decelerationDispo(vn + 1, k, P, pm[i], mes.tempFrein);
+    // Décélération disponible évaluée à la vitesse moyenne du tronçon (l'appui aérodynamique, donc l'adhérence, croît avec la vitesse : à la
+    // vitesse de sortie seule, on sous-estimerait la décélération de près de moitié). Une itération suffit : v = √(vn² + 2·a·ds).
+    const ag = fAgr * fb[i];
+    const a0 = decelerationDispo(vn + 1, k, P, pm[i], mes.tempFrein) * ag;
+    const vm = 0.5 * (vn + Math.sqrt(vn * vn + 2 * a0 * ds));
+    const a = decelerationDispo(vm, k, P, pm[i], mes.tempFrein) * ag;
     vperm[i] = Math.min(vlim[i], Math.sqrt(vn * vn + 2 * a * ds));
   }
 
@@ -401,8 +446,16 @@ export function decider(cap, mes, P, E) {
   let frein = 0, gaz = 0;
   const vref = vperm[Math.min(2, N - 1)];
   const dispoMax = Math.max(8, decelerationDispo(v, Math.abs(kap[0]) , P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
-  if (besoin > trainee + 0.3) {
-    frein = Math.min(1, (besoin - trainee * 0.6) / dispoMax);
+  // Le pilote ne freine pas dès que la décélération nécessaire dépasse la traînée (freinage doux et précoce, 1 à 2 g) : il attend que la décélération
+  // nécessaire atteigne celle qu'il s'autorise (agressivité) et freine alors franchement, le plus tard possible. Avant, il garde l'accélérateur.
+  const aAutorisee = decelerationDispo(v, Math.abs(kap[0]), P, pm[0], mes.tempFrein) * fAgr * fb[0];
+  // Hystérésis : une fois le freinage commencé, on le poursuit tant que la décélération nécessaire reste au moins la moitié de celle autorisée
+  // (sinon la pédale oscillerait entre 0 et 1 autour du seuil).
+  if (!E.freine && besoin > Math.max(trainee + 0.3, 0.9 * aAutorisee)) E.freine = true;
+  else if (E.freine && besoin < Math.max(trainee + 0.3, 0.5 * aAutorisee)) E.freine = false;
+  if (E.freine) {
+    const fbLoc = Math.min(fb[0], fb[Math.min(2, N - 1)]);                // efficacité du freinage mémorisée ici et juste devant
+    frein = Math.min(1, (besoin - trainee * 0.6) / (dispoMax * fbLoc));
     E.integrale = 0;
   } else {
     ({ gaz, frein } = commandeVitesse(P, E, vref - v, mes.dt));
@@ -458,7 +511,7 @@ export class Voiture {
     this.i = Math.floor(s0 / p.pas) % p.n;
     this.s = s0; this.d = 0;
     this.pneu = this.P.pneu_depart;
-    this.usurePneu = 0; this.usureFrein = 0; this.tempFrein = 200;
+    this.usurePneu = 0; this.usureFrein = (this.P.frein_usure_depart || 0) / 100; this.tempFrein = 200;
     this.accLat = 0; this.accLong = 0; this.gaz = 0; this.frein = 0;
     this.contact = 0; this.contacts = 0; this.remises = 0; this.immobile = 0;
     this.grip = 1; this.gripTotal = 1;
@@ -469,6 +522,8 @@ export class Voiture {
   }
 
   // Adhérence relative des pneus selon l'usure (1 = neufs)
+  // Efficacité des freins selon l'usure (garnitures et disques amincis : moins de force de freinage). Connue du pilote comme la loi d'usure des pneus.
+  static efficaciteFrein(w) { return 1 - 0.4 * w; }
   static adherenceUsure(w) {
     let g = 1 - 0.28 * Math.pow(w, 1.5);
     if (w > 0.85) g -= 0.45 * (w - 0.85) / 0.15;
@@ -520,7 +575,7 @@ export class Voiture {
     this.rpm = Math.max(rpmRoue, 6000 + 1500 * this.gazReel);             // à l'arrêt ou presque : l'embrayage patine
     const puissanceRel = this.rpm < 6000 ? 0.55 : this.rpm < 9500 ? 0.55 + 0.45 * (this.rpm - 6000) / 3500 : this.rpm < 12200 ? 1 : Math.max(0.8, 1 - 0.2 * (this.rpm - 12200) / 1000);
     const Fdemande = this.tPassage > 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
-    const FfreinDem = this.freinReel * C.freinMax * fade;
+    const FfreinDem = this.freinReel * C.freinMax * fade * Voiture.efficaciteFrein(this.usureFrein);
     const FbrAv = Math.min(C.repartitionFrein * FfreinDem, 0.9 * FadhAv);
     const FbrAr = Math.min((1 - C.repartitionFrein) * FfreinDem, 0.9 * FadhAr);
     // antipatinage : la poussée est plafonnée à ce qui reste de l'adhérence arrière une fois la force latérale actuelle (majorée) prélevée
@@ -577,7 +632,7 @@ export class Voiture {
     // Freins : échauffement, refroidissement, usure
     const Pb = Fbrake * v;
     const h = C.freinH0 + C.freinH1 * v;
-    this.tempFrein += (Pb / C.freinC - h * (this.tempFrein - C.tAir) / C.freinC) * dt;
+    this.tempFrein += (Pb / (C.freinC * (1 - 0.35 * this.usureFrein)) - h * (this.tempFrein - C.tAir) / (C.freinC * (1 - 0.35 * this.usureFrein))) * dt;
     const chaud = 1 + Math.pow(Math.max(0, this.tempFrein - 600) / 300, 2);
     this.usureFrein = Math.min(1, this.usureFrein + Pb * chaud * dt / 8e8);
 
@@ -846,7 +901,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
