@@ -776,9 +776,6 @@ export class Vue3D {
       ], rouge));
       corps.add(boite(0.28, 0.2, 0.03, noir, c * 0.55, 0.38, -0.91));              // entrée d'air du radiateur
       corps.add(boite(0.02, 0.3, 0.5, rougeSombre, c * 0.78, 0.26, -0.65));         // déflecteur
-      // rétroviseur
-      corps.add(boite(0.18, 0.07, 0.09, carbone, c * 0.6, 0.66, -0.78));
-      corps.add(barre([c * 0.38, 0.55, -0.8], [c * 0.55, 0.64, -0.78], 0.01, carbone));
       // aileron arrière : plaques d'extrémité
       corps.add(boite(0.025, 0.55, 0.6, rouge, c * 0.55, 0.92, 2.0));
       corps.add(boite(0.02, 0.04, 0.3, blanc, c * 0.55, 1.2, 1.95));
@@ -849,8 +846,8 @@ export class Vue3D {
     const sangle = new THREE.MeshLambertMaterial({ color: 0xb01018 });
     const rouge = new THREE.MeshPhongMaterial({ color: 0xc8161d, shininess: 70, side: D });
     for (const c of [-1, 1]) {
-      hab.add(boite(0.05, 0.62, 1.75, paroi, c * 0.285, 0.42, -0.22));            // parois intérieures du monocoque
-      hab.add(boite(0.1, 0.055, 1.62, coussin, c * 0.3, 0.745, -0.17));           // bourrelet de l'ouverture
+      hab.add(boite(0.02, 0.26, 1.75, paroi, c * 0.285, 0.62, -0.22));            // parois intérieures du monocoque
+      hab.add(boite(0.045, 0.03, 1.62, coussin, c * 0.29, 0.745, -0.17));           // bourrelet de l'ouverture
       hab.add(boite(0.012, 0.5, 1.6, rouge, c * 0.322, 0.5, -0.2));               // flanc extérieur (vu par-dessus le bourrelet)
     }
     const siege = boite(0.46, 0.66, 0.08, coussin, 0, 0.56, 0.36); siege.rotation.x = 0.3;
@@ -861,7 +858,6 @@ export class Vue3D {
     hab.add(this.lofter([
       { z: -1.1, w: 0.4, h: 0.21, yc: 0.3 }, { z: -0.9, w: 0.5, h: 0.32, yc: 0.45 }, { z: -0.62, w: 0.58, h: 0.26, yc: 0.5 },
     ], rouge));
-    hab.add(boite(0.44, 0.03, 0.12, paroi, 0, 0.635, -0.6));                      // rebord devant le volant
     this.habitacle = hab;
     gr.add(hab);
   }
@@ -1084,7 +1080,7 @@ export class Vue3D {
     if (this.volant3d) this.volant3d.rotation.z = -v.delta * 10;
     const cockpit = mode === "cockpit" || vr;
     this.exterieur.visible = !cockpit;
-    this.corps.visible = !cockpit || vr;         // pontons, plancher et rétroviseurs : dans le casque seulement (sur l'écran ils cachent la vue)
+    this.corps.visible = !cockpit || vr;         // pontons et plancher : dans le casque seulement (sur l'écran ils cachent la vue)
     this.habitacle.visible = cockpit;           // le baquet entoure le pilote, dans le casque comme sur l'écran (vue subjective)
     this.halo.visible = !cockpit || vr;
     this.interieur.visible = vr;
