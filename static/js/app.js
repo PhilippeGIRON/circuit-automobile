@@ -140,7 +140,7 @@ function afficher(r, v, e) {
   $("p-gaz").style.height = `${v.gaz * 62}px`;
   $("p-frein").style.height = `${v.frein * 62}px`;
   $("h-volant").setAttribute("transform", `rotate(${(v.delta * 10 * 180 / Math.PI).toFixed(1)})`);
-  $("h-tour").textContent = `Tour ${r.tourCourant} / ${r.nbTours}`;
+  $("h-tour").textContent = r.suivi ? "Tour de suivi" : `Tour ${r.tourCourant} / ${r.nbTours}`;
   $("h-temps").textContent = fmtTemps(r.tempsTour);
   const dernier = r.tours[r.tours.length - 1];
   $("h-meilleur").textContent = fmtTour(r.meilleur?.temps);
@@ -150,14 +150,15 @@ function afficher(r, v, e) {
     `<span>Freins ${Math.round(v.tempFrein)} °C · usure ${(v.usureFrein * 100).toFixed(1)} %</span>`;
   const a = $("annonce");
   let msg = "";
-  if (r.termine) msg = `Course terminée<br><small>${r.tours.length} tours en ${fmtTemps(r.t)}</small>`;
+  if (r.suivi) msg = course.commissaire?.suit ? "Tour de suivi : la voiture de commissaire ouvre la route" : "Voiture de commissaire aux stands : la course démarre à la ligne";
+  else if (r.termine) msg = `Course terminée<br><small>${r.tours.length} tours en ${fmtTemps(r.t)}</small>`;
   else if (e.arretPhase === "arret" && e.arretManuel) msg = e.arretChrono < v.P.arret_duree ? `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s` : "Au stand : appuyez sur « Arrêt au stand » pour repartir";
   else if (e.arretPhase === "arret") msg = `Changement de pneus… ${(v.P.arret_duree - e.arretChrono).toFixed(1)} s`;
   a.hidden = !msg; if (msg) a.innerHTML = msg;
 }
 
 function afficherResultats(r, v, e) {
-  tuile("tour", `${r.tourCourant} / ${r.nbTours}`, r.termine ? "terminée" : fmtTemps(r.tempsTour));
+  tuile("tour", r.suivi ? "suivi" : `${r.tourCourant} / ${r.nbTours}`, r.termine ? "terminée" : r.suivi ? "derrière la voiture de commissaire" : fmtTemps(r.tempsTour));
   tuile("temps", fmtTemps(r.tempsTour), `${fmtTemps(r.t)} depuis le départ`);
   tuile("meilleur", fmtTour(r.meilleur?.temps), r.meilleur ? `tour ${r.meilleur.numero}` : "");
   const dernier = r.tours[r.tours.length - 1];
@@ -266,6 +267,8 @@ function dessinerPlan(v, vf = null) {
   const [lx, ly] = P(piste.x[0], piste.y[0]);
   g.fillStyle = "#222"; g.fillRect(lx - 4, ly - 4, 8, 8);
   if (vf) { const [fx, fy] = P(vf.x, vf.y); g.fillStyle = "#2f7df0"; g.beginPath(); g.arc(fx, fy, 6, 0, 7); g.fill(); }
+  const sc = course.commissaire;
+  if (sc && sc.actif) { const [cx, cy] = P(sc.x, sc.y); g.fillStyle = "#f2a000"; g.beginPath(); g.arc(cx, cy, 6, 0, 7); g.fill(); }
   const [vx, vy] = P(v.x, v.y);
   g.fillStyle = "#d8232a"; g.beginPath(); g.arc(vx, vy, 6, 0, 7); g.fill();
 }
@@ -323,6 +326,7 @@ function boucle(maintenant) {
     if (r.termine && !essaiEnregistre) { essaiEnregistre = true; pages.enregistrerEssai(course); }
     if (pageActive === "course" || vue.enVR) {
       afficher(r, v, e);
+      vue.fixerCommissaire(course.commissaire, course.commissaire ? piste.pente(course.commissaire.s) : 0, course.t);
       vue.fixerFantome(fantome ? fantome.voitures[0] : null, fantome ? piste.pente(fantome.voitures[0].s) : 0);
       vue.mettreAJour(v, modeVue, piste.pente(v.s));
     } else if (maintenant - dernierPage > 200) { dernierPage = maintenant; pages.actualiser(); }
@@ -336,10 +340,10 @@ function boucle(maintenant) {
         dernierTableau = maintenant;
         const dm = r.meilleur?.temps;
         vue.majTableau({
-          vitesse: kmh(v.v), rapport: v.rapport, tour: `T${r.tourCourant}/${r.nbTours}`, temps: fmtTemps(r.tempsTour),
+          vitesse: kmh(v.v), rapport: v.rapport, tour: r.suivi ? "SUIVI" : `T${r.tourCourant}/${r.nbTours}`, temps: fmtTemps(r.tempsTour),
           meilleur: fmtTour(dm), usurePneu: Math.round(v.usurePneu * 100), couleurPneu: GOMMES[v.pneu].couleur,
           tfrein: Math.round(v.tempFrein), usureFrein: (v.usureFrein * 100).toFixed(1),
-          annonce: r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? (e.arretManuel && e.arretChrono >= v.P.arret_duree ? "AU STAND" : `ARRÊT ${Math.max(0, v.P.arret_duree - e.arretChrono).toFixed(1)} s`) : "",
+          annonce: r.suivi ? (course.commissaire?.suit ? "SUIVEZ LA VOITURE DE COMMISSAIRE" : "DÉPART À LA LIGNE") : r.termine ? "COURSE TERMINÉE" : e.arretPhase === "arret" ? (e.arretManuel && e.arretChrono >= v.P.arret_duree ? "AU STAND" : `ARRÊT ${Math.max(0, v.P.arret_duree - e.arretChrono).toFixed(1)} s`) : "",
           stand: e.arretPhase === "arret" ? "fixe" : e.arretPhase === "demande" ? "clignote" : "",
         });
       }

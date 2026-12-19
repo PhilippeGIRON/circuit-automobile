@@ -27,6 +27,10 @@ Plusieurs voitures, chacune avec ses réglages.
 
 `node essais/essai_moteur.mjs 5` (5 tours) ; `node essais/essai_moteur.mjs 12 arret_usure=18` (réglage modifié).
 
+## Voiture de commissaire
+
+Réglage « Voiture de commissaire » (page Perturbations, section Épreuve) : au départ, le pilote doit suivre pendant un tour (ou plusieurs) une voiture de commissaire qui impose l'allure et qu'il ne dépasse pas. À la fin de son dernier tour, elle entre dans la voie des stands, la traverse et se gare après la sortie (elle reste visible) ; la course et le chronomètre démarrent au passage de la ligne suivant. Les pneus et les freins ont alors chauffé pendant le tour de suivi. Sans l'option, départ arrêté sur la grille comme avant.
+
 ## Voiture fantôme
 
 Réglage « Voiture fantôme » (page Perturbations, section Épreuve) : une seconde voiture, bleue et transparente, roule en même temps sur le même circuit, sans gêner la première ni être gênée. Elle a ses **propres réglages** : la barre « Réglages de : Voiture 1 | Fantôme » sous les pages d'étude choisit la voiture dont on modifie les pages (les figures et oscilloscopes suivent). L'épreuve (nombre de tours, graine) et les perturbations de la piste sont communes ; « Copier les réglages de l'autre voiture » part d'un jeu pour faire varier un seul réglage. La page Course affiche l'écart en direct (mètres et secondes), le tableau des tours comparés, les profils de vitesse et la position du fantôme sur le plan.

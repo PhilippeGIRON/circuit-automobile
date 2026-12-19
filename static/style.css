@@ -204,3 +204,5 @@ body[data-voiture="1"].avec-fantome .colonne-reglages fieldset { border-left: 4p
 .hud-fantome { position: absolute; left: .8rem; top: 4.4rem; z-index: 2; background: rgb(10 12 16 / .62); color: #9ccaff; border-radius: 8px; padding: .25rem .7rem; font-size: .9rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hud-fantome[hidden] { display: none; }
 .tableau td.gain { color: var(--ok); } .tableau td.perte { color: var(--danger); }
+
+.legende i[hidden], .legende span[hidden] { display: none; }

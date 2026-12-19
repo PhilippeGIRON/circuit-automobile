@@ -96,6 +96,7 @@ export class Vue3D {
     this.construireMonde();
     this.construireVoiture();
     this.construireFantome();
+    this.construireCommissaire();
     this.redimensionner();
     window.addEventListener("resize", () => this.redimensionner());
   }
@@ -948,6 +949,51 @@ export class Vue3D {
   sortirVR() { this.r.xr.getSession()?.end(); }
 
   // Place la caméra et la voiture selon l'état de la voiture ; mode : "cockpit" ou "poursuite"
+  // Voiture de commissaire : berline sportive argentée (nez vers -Z comme la voiture), bandeau de feux orange clignotants sur le toit.
+  construireCommissaire() {
+    const g = new THREE.Group();
+    this.matsCommissaire = [];
+    const mat = (m) => { this.matsCommissaire.push(m); return m; };
+    const argent = mat(new THREE.MeshPhongMaterial({ color: 0xc3c8cf, shininess: 90, specular: 0x666666 }));
+    const vert = mat(new THREE.MeshPhongMaterial({ color: 0x0d6b57, shininess: 60 }));
+    const verre = mat(new THREE.MeshPhongMaterial({ color: 0x101820, shininess: 120, specular: 0x8899aa }));
+    const noir = mat(new THREE.MeshLambertMaterial({ color: 0x15171a }));
+    const boite = (w, h, l, m, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), m); o.position.set(x, y, z); g.add(o); return o; };
+    boite(1.95, 0.5, 4.7, argent, 0, 0.55, 0);                       // caisse
+    boite(1.9, 0.12, 4.7, vert, 0, 0.3, 0);                          // bas de caisse
+    boite(1.55, 0.42, 2.0, verre, 0, 1.0, 0.35);                     // habitacle vitré
+    boite(1.5, 0.05, 1.6, argent, 0, 1.24, 0.4);                     // toit
+    boite(1.8, 0.14, 0.5, noir, 0, 0.36, -2.4);                      // lame avant
+    boite(1.4, 0.1, 0.5, noir, 0, 1.1, 2.3);                         // aileron arrière
+    for (const sx of [-1, 1]) for (const z of [-1.45, 1.4]) {
+      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 16), noir);
+      r.rotation.z = Math.PI / 2; r.position.set(sx * 0.95, 0.36, z); g.add(r);
+    }
+    this.feuxCommissaire = [0, 1].map((k) => {
+      const m = mat(new THREE.MeshBasicMaterial({ color: 0xff9a00 }));
+      const o = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.22), m);
+      o.position.set(k ? 0.36 : -0.36, 1.33, 0.4); g.add(o);
+      return m;
+    });
+    g.visible = false;
+    this.commissaire = g;
+    this.scene.add(g);
+  }
+  // Place la voiture de commissaire (objet `VoitureCommissaire` du moteur, ou null) ; `t` : temps de simulation (clignotement des feux)
+  fixerCommissaire(sc, pente, t) {
+    const g = this.commissaire;
+    if (!g) return;
+    if (!sc) { g.visible = false; return; }
+    g.visible = true;
+    g.position.copy(aT(sc.x, sc.y, sc.z));
+    g.rotation.order = "YXZ";
+    g.rotation.set(Math.atan(pente) * (this.enVR ? 0.6 : 1), -sc.cap, 0);
+    const o = sc.opacite;
+    for (const m of this.matsCommissaire) { m.transparent = o < 1; m.opacity = o; }
+    const ph = Math.floor(t / 0.15) % 2;
+    this.feuxCommissaire[0].color.set(ph ? 0xff9a00 : 0x3a2200);
+    this.feuxCommissaire[1].color.set(ph ? 0x3a2200 : 0xff9a00);
+  }
   // Voiture fantôme : copie transparente de la carrosserie de la voiture, teintée de bleu (les pièces rouges deviennent bleues). Les parties vues du
   // pilote seulement (baquet, volant, afficheur, caméra) n'y sont pas ; les roues ne tournent pas.
   construireFantome() {
