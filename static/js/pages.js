@@ -463,6 +463,67 @@ export const PAGES = [
     ],
   },
 
+  // ---------------------------------------------------------------------------------------------------------- mécanique
+  {
+    id: "meca", titre: "Réglages mécaniques : freinage et différentiel", court: "Mécanique", sections: ["meca"],
+    resume: "Avant la course, l'ingénieur règle la voiture elle-même. Ces deux réglages dépendent du transfert de charge : quand la voiture freine, son poids passe sur l'avant ; en virage, il passe sur la roue extérieure.",
+    notions: [
+      "<b>Transfert de charge longitudinal</b> : en freinant à 5 g, le poids reporté sur l'avant vaut m·a·h/L (h : hauteur du centre de gravité, L : empattement). L'essieu avant peut alors transmettre bien plus de force que l'arrière.",
+      "<b>Répartition du freinage</b> : si l'avant reçoit une part du freinage supérieure à sa part d'adhérence, il sature le premier (le freinage plafonne, la voiture sous-vire) ; dans l'autre sens, c'est l'arrière qui sature (la voiture devient instable). L'optimum suit la charge de chaque essieu, et celle-ci change avec la décélération et l'appui aérodynamique.",
+      "<b>Transfert de charge latéral</b> : en virage, la roue extérieure se charge et l'intérieure se décharge de ΔFz = m·a<sub>lat</sub>·h/voie (partagé entre les deux essieux). Deux roues portant des charges différentes n'ont pas la même adhérence.",
+      "<b>Différentiel ouvert</b> : il répartit le couple à parts égales entre les deux roues motrices. La roue intérieure, déchargée, patine la première et limite la poussée de tout l'essieu : capacité = adhérence de l'essieu − 2·ΔFz.",
+      "<b>Différentiel bloqué</b> : les deux roues tournent ensemble, chacune pousse jusqu'à sa limite (meilleure traction à la sortie des virages). Mais la roue intérieure, plus lente, reçoit plus de couple : il en résulte un moment de lacet qui s'oppose au virage (sous-virage en accélération). Ce moment n'est pas modélisé en décélération.",
+      "<b>Compromis</b> : aucun réglage n'est le meilleur partout. Le pilote ne connaît pas ces réglages : il découvre la limite de sa voiture par la mesure (estimation de l'adhérence, mémoire du circuit).",
+    ],
+    experiences: [
+      "Mettez la répartition à 55 % puis à 85 % : relevez le temps au tour et les contacts. Pourquoi un réglage trop arrière est-il bien plus dangereux qu'un réglage trop avant ?",
+      "Sur la première figure, comparez la répartition qui donne la décélération maximale à 100 km/h et à 300 km/h. Pourquoi l'optimum se déplace-t-il quand l'appui aérodynamique augmente ?",
+      "Faites varier le blocage du différentiel de 0 à 100 % et relevez le temps du tour. Pourquoi l'effet est-il si faible à Monaco (virages lents, mais accélérations limitées par l'adhérence) ?",
+      "Page « Perturbations » : perdez 20 % d'adhérence avec un différentiel ouvert puis bloqué. Lequel pardonne le plus ?",
+    ],
+    figures: [
+      {
+        id: "equilibre", titre: "Décélération maximale selon la répartition du freinage", labo: true, hauteur: 260,
+        aide: "Pour trois vitesses : la décélération que la voiture peut atteindre quand l'avant reçoit la part de freinage en abscisse (le plus faible des deux essieux, ou le matériel, limite). Trait vertical : votre réglage.",
+        dessiner: ([c], { p }) => {
+          const m = CONSTANTES.masse, mu = muReel(p), W = m * G, Cc = CONSTANTES;
+          const amax = (v, kb) => {
+            const appui = m * appuiReel() * v * v;
+            let a = 30;
+            for (let k = 0; k < 40; k++) {
+              const t = m * a * Cc.hauteurCG / Cc.empattement;
+              const FzAv = Math.max(0.05 * W, W * Cc.chargeAvant + appui * Cc.appuiAvant + t), FzAr = Math.max(0.05 * W, W * (1 - Cc.chargeAvant) + appui * (1 - Cc.appuiAvant) - t);
+              const F = Math.min(0.9 * mu * FzAv / kb, 0.9 * mu * FzAr / (1 - kb), Cc.freinMax * Voiture.efficaciteFrein((p.frein_usure_depart || 0) / 100));
+              a = 0.5 * a + 0.5 * F / m;
+            }
+            return a / G;
+          };
+          const kbs = []; for (let k = 50; k <= 90; k += 1) kbs.push(k);
+          const serie = (kmh, couleur) => ({ x: kbs, y: kbs.map((k) => amax(kmh / 3.6, k / 100)), couleur, libelle: kmh + " km/h" });
+          tracer(c, { series: [serie(100, COULEURS.bleu), serie(200, COULEURS.vert), serie(300, COULEURS.orange)], lignesX: [{ x: p.frein_repartition, libelle: "réglage", couleur: COULEURS.rouge }],
+            xlabel: "part du freinage sur l'essieu avant (%)", ylabel: "décélération max (g)", ymin: 0 });
+          const plage = (v) => { let bm = 0; for (let k = 50; k <= 90; k += 0.5) bm = Math.max(bm, amax(v / 3.6, k / 100)); const ok = []; for (let k = 50; k <= 90; k += 0.5) if (amax(v / 3.6, k / 100) >= bm - 0.03) ok.push(k); return [ok[0], ok[ok.length - 1], bm]; };
+          const [a1, b1, m1] = plage(100), [a3, b3, m3] = plage(300), ar = amax(250 / 3.6, p.frein_repartition / 100);
+          return `Optimum : ${fr(a1, 0)} à ${fr(b1, 0)} % à 100 km/h (${fr(m1, 1)} g) ; ${fr(a3, 0)} à ${fr(b3, 0)} % à 300 km/h (${fr(m3, 1)} g, limité par le matériel). Avec ${fr(p.frein_repartition, 0)} % à l'avant : ${fr(ar, 1)} g à 250 km/h.`;
+        },
+      },
+      {
+        id: "traction", titre: "Traction en virage selon le blocage du différentiel", labo: true, hauteur: 250,
+        aide: "Part de l'adhérence de l'essieu arrière utilisable pour pousser, selon l'accélération latérale, à 120 km/h. Le transfert de charge décharge la roue intérieure ; un différentiel ouvert en subit toute la perte.",
+        dessiner: ([c], { p }) => {
+          const m = CONSTANTES.masse, v = 120 / 3.6, Cc = CONSTANTES;
+          const FzAr = m * G * (1 - Cc.chargeAvant) + m * appuiReel() * v * v * (1 - Cc.appuiAvant);
+          const k = (lam, g) => 1 - (1 - lam) * Math.min(0.85, 2 * Cc.partRoulisArriere * m * g * G * Cc.hauteurCG / Cc.voie / FzAr);
+          const gs = []; for (let x = 0; x <= 3.01; x += 0.1) gs.push(x);
+          const serie = (lam, couleur, libelle, tirets) => ({ x: gs, y: gs.map((g) => k(lam, g)), couleur, libelle, tirets });
+          tracer(c, { series: [serie(0, COULEURS.rouge, "ouvert (0 %)"), serie(0.5, COULEURS.orange, "50 %"), serie(1, COULEURS.vert, "bloqué (100 %)"), serie(p.diff_blocage / 100, COULEURS.bleu, "votre réglage", true)],
+            xlabel: "accélération latérale (g)", ylabel: "traction disponible (part de l'essieu)", ymin: 0, ymax: 1.05 });
+          return `À 2 g : ${fr(k(0, 2) * 100, 0)} % de la traction avec un différentiel ouvert, ${fr(k(p.diff_blocage / 100, 2) * 100, 0)} % avec votre réglage.`;
+        },
+      },
+    ],
+  },
+
   // ---------------------------------------------------------------------------------------------------------- pneus et stands
   {
     id: "pneus", titre: "Pneus et arrêts aux stands", court: "Pneus", sections: ["pneus"],

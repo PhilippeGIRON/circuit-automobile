@@ -11,7 +11,9 @@ export const CONSTANTES = {
   CdA: 1.9, ClA: 5.8, puissance: 750e3, rendement: 0.95, forceMoteurMax: 26000,
   roulement: 0.015, freinMax: 44000, braquageMax: 0.62,
   // répartition des charges : hauteur du centre de gravité, part du poids à l'avant, part de l'appui aérodynamique à l'avant
-  hauteurCG: 0.25, chargeAvant: 0.46, appuiAvant: 0.46, repartitionFrein: 0.7,
+  hauteurCG: 0.25, chargeAvant: 0.46, appuiAvant: 0.46,
+  // transmission : voie (m), part du transfert de charge latéral prise par l'essieu arrière, part maximale du couple reportée sur la roue intérieure par un différentiel bloqué
+  voie: 1.55, partRoulisArriere: 0.5, biaisDiffMax: 0.2,
   // chaîne de traction : réponse du moteur (retard pur, constante de temps), du frein (constante de temps), boîte à 8 rapports
   // (vitesses en km/h à 12 500 tr/min de chaque rapport), plage de passage des rapports, interruption de couple à chaque passage
   retardMoteur: 0.03, tauMoteur: 0.1, tauFrein: 0.05,
@@ -719,11 +721,21 @@ export class Voiture {
     const puissanceRel = this.rpm < 6000 ? 0.55 : this.rpm < 9500 ? 0.55 + 0.45 * (this.rpm - 6000) / 3500 : this.rpm < 12200 ? 1 : Math.max(0.8, 1 - 0.2 * (this.rpm - 12200) / 1000);
     const Fdemande = this.tPassage > 0 || this.carburant <= 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
     const FfreinDem = this.freinReel * C.freinMax * fade * Voiture.efficaciteFrein(this.usureFrein);
-    const FbrAv = Math.min(C.repartitionFrein * FfreinDem, 0.9 * FadhAv);
-    const FbrAr = Math.min((1 - C.repartitionFrein) * FfreinDem, 0.9 * FadhAr);
+    const kb = (this.P.frein_repartition ?? 62) / 100;                    // part du freinage sur l'essieu avant (réglage de la voiture)
+    const FbrAv = Math.min(kb * FfreinDem, 0.9 * FadhAv);
+    const FbrAr = Math.min((1 - kb) * FfreinDem, 0.9 * FadhAr);
     // antipatinage : la poussée est plafonnée à ce qui reste de l'adhérence arrière une fois la force latérale actuelle (majorée) prélevée
     const reserveAr = Math.sqrt(Math.max(0, (0.95 * FadhAr) ** 2 - Math.min(1.2 * Math.abs(this.Fyr), 0.95 * FadhAr) ** 2));
-    const Fdrive = Math.min(Fdemande, reserveAr);
+    // Différentiel : en virage, le transfert de charge latéral décharge la roue arrière intérieure. Un différentiel ouvert répartit le couple à parts
+    // égales : la poussée est limitée par la roue la moins chargée (capacité = adhérence de l'essieu − 2 × transfert). Bloqué, les deux roues poussent
+    // jusqu'à leur limite (capacité de l'essieu entier). Le taux de blocage interpole. Contrepartie : un différentiel qui bloque reporte du couple sur la roue
+    // intérieure (la plus lente), ce qui crée un moment de lacet opposé au virage (sous-virage en accélération).
+    const lam = (this.P.diff_blocage ?? 100) / 100;
+    const dFzAr = C.partRoulisArriere * m * Math.abs(this.accLat) * C.hauteurCG / C.voie;
+    const kDiff = 1 - (1 - lam) * Math.min(0.85, 2 * dFzAr / Math.max(FzAr, 1));
+    const Fdrive = Math.min(Fdemande, reserveAr * kDiff);
+    this.kDiff = kDiff;
+    const momentDiff = -Math.tanh(this.r / 0.03) * lam * C.biaisDiffMax * Math.max(0, Fdrive) * C.voie / 2;
     const Fbrake = FbrAv + FbrAr;
     const FxAv = -FbrAv, FxAr = Fdrive - FbrAr;
     // Il reste à chaque essieu de quoi tenir latéralement ce que la force longitudinale ne consomme pas (ellipse d'adhérence)
@@ -749,7 +761,7 @@ export class Voiture {
       const Fyav = this.Fyf * cd + FxAv * sd;                            // force latérale de l'essieu avant dans le repère de la voiture
       const ax = (FxAv * cd - this.Fyf * sd + FxAr - Fresist) / m + vy * r;
       const ay = (Fyav + this.Fyr) / m - vx * r;
-      const ar = (lf * Fyav - lr * this.Fyr) / C.inertieLacet;
+      const ar = (lf * Fyav - lr * this.Fyr + momentDiff) / C.inertieLacet;
       vx += ax * hs; vy += ay * hs; r += ar * hs;
       if (vx < 0.05 && ax < 0) vx = Math.max(0, vx);
       // À basse vitesse l'angle de dérive n'a pas de sens : on rejoint peu à peu la cinématique de la voiture à direction seule
