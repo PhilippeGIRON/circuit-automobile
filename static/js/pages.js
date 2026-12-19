@@ -451,11 +451,16 @@ export const PAGES = [
     resume: "Les pneus s'usent et perdent leur adhérence : l'ingénieur règle quand les changer. C'est un problème d'optimisation sous contrainte.",
     notions: [
       "<b>Gommes</b> : plus tendre, plus d'adhérence mais plus d'usure. L'adhérence décroît avec l'usure, de plus en plus vite au-delà de 85 %.",
+      "<b>Température</b> : la gomme n'adhère bien que dans une fenêtre de température propre à chaque composition (tendre : 92 °C, moyen : 100 °C, dur : 108 °C). Trop froide, elle durcit et glisse ; trop chaude, elle devient grasse, perd de l'adhérence et s'use beaucoup plus vite (cloques). Elle chauffe par le glissement et le roulement, et se refroidit à l'air et sur la piste, d'autant plus que la voiture va vite : c'est un système du premier ordre (capacité thermique, conductance).",
+      "<b>Sortie de stand et premier tour</b> : les pneus partent des couvertures chauffantes (80 °C par défaut) : tant qu'ils n'ont pas atteint leur fenêtre, le pilote doit en demander moins. Le pilote qui lit leur température le fait ; sinon, l'estimation d'adhérence (page « Vitesse ») ne réagit qu'après avoir glissé.",
       "<b>Règle d'arrêt</b> : un arrêt coûte du temps (ralentissement dans la voie des stands + immobilisation) mais restaure l'adhérence. Il faut le déclencher avant que la perte de vitesse en piste dépasse le temps perdu.",
       "<b>Condition de déclenchement</b> : seuil d'usure ou tour programmé ; l'arrêt a lieu à la fin du tour en cours.",
     ],
     experiences: [
       "Sur 20 tours, comparez : tendres au départ avec arrêt à 60 %, et durs sans arrêt (page « Essais » pour comparer).",
+      "Comparez le premier tour des trois gommes (température au départ 80 °C) : laquelle met le plus de temps à chauffer ? Que devient l'écart avec le deuxième tour ?",
+      "Page « Perturbations » : piste à 15 °C, puis à 50 °C. Dans quel cas les pneus sont-ils trop froids, dans quel cas trop chauds ? Regardez aussi l'usure sur 6 tours.",
+      "Mettez « Le pilote lit la température des pneus » sur « Non » : le premier tour est-il plus rapide ? Plus risqué ?",
       "Augmentez la durée d'arrêt à 6 s : l'arrêt reste-t-il intéressant ?",
     ],
     figures: [
@@ -472,6 +477,32 @@ export const PAGES = [
           ], xlabel: "usure (%)", ylabel: "adhérence (g)", ymin: 0.8,
           lignesX: [{ x: p.arret_usure, libelle: "arrêt", couleur: COULEURS.rouge }, { x: p.eco_seuil, libelle: "économie", couleur: COULEURS.orange }] });
           return `Gomme de départ : ${NOM_GOMME[p.pneu_depart]} · le pilote suppose ${fr(p.mu_sup, 2)} g, quelle que soit l'usure.`;
+        },
+      },
+      {
+        id: "gripT", titre: "Adhérence des gommes selon la température", labo: true,
+        aide: "Fenêtre de fonctionnement de chaque gomme (pneus neufs). La courbe est plus large côté froid que côté chaud ; au-delà de 20 °C au-dessus de la température idéale, l'usure s'accélère.",
+        dessiner: ([c], { p }) => {
+          const T = [], mk = (g) => T.map((t) => GOMMES[g].mu * Voiture.adherenceTemperature(t, g));
+          for (let t = 40; t <= 140; t += 2) T.push(t);
+          tracer(c, { series: [
+            { x: T, y: mk("tendre"), couleur: GOMMES.tendre.couleur, libelle: "tendre" },
+            { x: T, y: mk("moyen"), couleur: "#d9a400", libelle: "moyen" },
+            { x: T, y: mk("dur"), couleur: COULEURS.gris, libelle: "dur" },
+          ], xlabel: "température des pneus (°C)", ylabel: "adhérence (g)", ymin: 1, ymax: 2,
+          lignesX: [{ x: p.pneu_temp_depart, libelle: "départ", couleur: COULEURS.bleu }, { x: p.pert_temp_piste, libelle: "piste", couleur: COULEURS.orange }] });
+          const g = p.pneu_depart;
+          return `Gomme de départ ${NOM_GOMME[g]} : fenêtre idéale ${GOMMES[g].tOpt} °C. Au départ (${fr(p.pneu_temp_depart, 0)} °C) elle donne ${fr(GOMMES[g].mu * Voiture.adherenceTemperature(p.pneu_temp_depart, g), 2)} g au lieu de ${fr(GOMMES[g].mu, 2)} g.`;
+        },
+      },
+      {
+        id: "tpneu", titre: "En course : température des pneus et adhérence", live: true, canvases: 2, hauteur: 170,
+        aide: "60 dernières secondes. En haut : température des pneus et fenêtre idéale de la gomme (ligne). En bas : coefficient d'adhérence dû à la température (1 : dans la fenêtre).",
+        dessiner: ([c1, c2], { X }) => {
+          const v = X.voiture();
+          oscillo(c1, X.trace(), { duree: 60, ylabel: "°C", ymin: 40, ymax: 140, courbes: [{ cle: "tempPneu", libelle: "température des pneus", couleur: COULEURS.orange }],
+            lignesY: [{ y: GOMMES[v.pneu].tOpt, libelle: "température idéale", couleur: COULEURS.vert }] });
+          oscillo(c2, X.trace(), { duree: 60, ylabel: "facteur", ymin: 0.6, ymax: 1.05, courbes: [{ cle: "gripTemp", libelle: "adhérence due à la température", couleur: COULEURS.bleu }] });
         },
       },
       {
@@ -498,6 +529,40 @@ export const PAGES = [
   },
 
   // ---------------------------------------------------------------------------------------------------------- tactique
+  {
+    id: "carburant", titre: "Carburant", court: "Carburant", sections: ["carburant"],
+    resume: "Le carburant est une masse qui s'allège en roulant, et une réserve d'énergie qu'il faut gérer : trop peu, c'est la panne sèche ; trop, c'est une voiture plus lourde, donc plus lente.",
+    notions: [
+      "<b>Consommation</b> : le débit est proportionnel à la puissance mécanique fournie, divisée par le rendement thermique du moteur (50 %) et par le pouvoir calorifique du carburant (43 MJ/kg). Au ralenti, un petit débit subsiste ; le règlement plafonne le débit à 100 kg/h. Résultat : environ 1,3 kg par tour à Monaco, bien moins que sur un circuit rapide.",
+      "<b>Masse et performance</b> : la voiture pèse 800 kg à vide, plus le carburant. Une voiture plus lourde accélère moins, freine plus longtemps, et demande plus d'adhérence en virage (l'appui aérodynamique ne dépend pas de la masse). Le pilote connaît sa masse : il en tient compte dans son plan de vitesse.",
+      "<b>Stratégie</b> : la quantité embarquée est un compromis. Avec 100 kg au départ, la voiture est lente au début et s'allège de 1,3 kg par tour ; avec juste le nécessaire, elle est rapide mais n'a aucune marge.",
+      "<b>Économie</b> : si le carburant restant ne suffit pas (d'après la consommation du dernier tour), le pilote lève le pied. Il plafonne l'accélérateur au prorata du déficit : une boucle de régulation lente, qui ne s'active qu'à partir du deuxième tour.",
+      "<b>Panne sèche</b> : sans carburant, le moteur ne fournit plus de puissance ; la voiture ralentit, s'arrête et abandonne.",
+    ],
+    experiences: [
+      "Comparez 100 kg de carburant au départ et le nécessaire (0), sur 5 tours : de combien le premier tour est-il plus lent ? L'écart se réduit-il d'un tour à l'autre ?",
+      "Mettez 5 kg sur 5 tours, avec puis sans « Économiser le carburant » : la voiture finit-elle ? À quel prix en temps ?",
+      "Mesurez la consommation par tour (figure) avec une agressivité du pilote de 0,3, puis de 1 (page « Freinage ») : le freinage tardif consomme-t-il plus ?",
+    ],
+    figures: [
+      {
+        id: "carb-tours", titre: "En course : carburant restant tour après tour", live: true,
+        aide: "Carburant restant en fin de tour (points) ; le dernier point est le carburant actuel. La pente est la consommation par tour.",
+        dessiner: ([c], { X }) => {
+          const co = X.course(), v = X.voiture();
+          const x = [0], y = [v.carburantDepart];
+          for (const t of co.tours) { x.push(t.numero); y.push(t.carburant); }
+          x.push(co.etats[0].tourCourant - 1 + (co.etats[0].distTour / X.piste.L)); y.push(v.carburant);
+          tracer(c, { series: [{ x, y, couleur: COULEURS.bleu, marques: true, libelle: "carburant restant" }], ymin: 0, xmin: 0, xmax: Math.max(co.nbTours, 2), xlabel: "tours", ylabel: "carburant (kg)" });
+        },
+      },
+      {
+        id: "carb-live", titre: "En course : carburant restant", live: true, canvases: 1, hauteur: 150,
+        aide: "60 dernières secondes : masse de carburant.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 60, ylabel: "kg", courbes: [{ cle: "carburant", libelle: "carburant restant", couleur: COULEURS.orange }] }),
+      },
+    ],
+  },
   {
     id: "tactique", titre: "Tactique de course", court: "Tactique", sections: ["tactique"],
     resume: "Des règles « si… alors… » modifient le comportement selon l'état de la voiture et de la course : le niveau le plus haut de la programmation.",

@@ -20,12 +20,17 @@ export const CONSTANTES = {
   pneuC: 1.3, pneuB: Math.tan(Math.PI / 2.6) / 0.12, pneuRelax: 0.4, inertieLacet: 1100,
   // freins : capacité thermique (J/K), refroidissement (W/K) = h0 + h1·v
   freinC: 8000, freinH0: 100, freinH1: 3.5, tAir: 40,
+  // pneus (thermique) : capacité thermique de la couche de gomme des 4 pneus (J/K), refroidissement (W/K) = h0 + h1·v, part de la puissance de
+  // glissement et de roulement qui chauffe la gomme
+  pneuCth: 20000, pneuH0: 60, pneuH1: 3.2, pneuPartGlissement: 0.5, pneuPartRoulement: 0.6,
+  // carburant : rendement thermique du moteur, pouvoir calorifique (J/kg), débit maximal imposé (kg/s), débit au ralenti (kg/s)
+  rendementThermique: 0.5, pci: 43e6, debitMax: 100 / 3600, debitRalenti: 0.004,
 };
 // Gommes : adhérence (g par g de poids apparent) et vitesse d'usure (part de l'usure totale par seconde à pleine sollicitation)
 export const GOMMES = {
-  tendre: { mu: 1.9, usure: 1 / 630, couleur: "#e8262d" },
-  moyen: { mu: 1.8, usure: 1 / 1030, couleur: "#f2c200" },
-  dur: { mu: 1.7, usure: 1 / 1500, couleur: "#e9e9e9" },
+  tendre: { mu: 1.9, usure: 1 / 630, tOpt: 92, couleur: "#e8262d" },
+  moyen: { mu: 1.8, usure: 1 / 1030, tOpt: 100, couleur: "#f2c200" },
+  dur: { mu: 1.7, usure: 1 / 1500, tOpt: 108, couleur: "#e9e9e9" },
 };
 export const KMH = 1 / 3.6;
 
@@ -371,6 +376,7 @@ function directionPredictive(P, E, c) {
 }
 
 export function decider(cap, mes, P, E) {
+  if (mes.masse) P = { ...P, appui_sup: P.appui_sup * CONSTANTES.masse / mes.masse };      // le pilote connaît sa masse (carburant) : l'appui par kg change
   const pts = cap.points;
   const N = pts.length;
   const vmaxP = P.vmax * KMH;
@@ -460,6 +466,11 @@ export function decider(cap, mes, P, E) {
   } else {
     ({ gaz, frein } = commandeVitesse(P, E, vref - v, mes.dt));
   }
+  // Économie de carburant : si le carburant restant ne suffit pas pour finir, on lève le pied (accélérateur plafonné) au prorata du déficit
+  if (P.carb_eco === "oui" && mes.carburantMarge < 0 && mes.consoTour > 0) {
+    const restant = mes.carburantMarge / mes.consoTour;                          // tours de carburant qui manquent (négatif)
+    gaz = Math.min(gaz, Math.max(0.5, 1 + 1.5 * restant));
+  }
   if (stands.actif && !stands.libere && stands.distLigne < 6 && v < 3) { frein = 1; gaz = 0; }       // arrêté sur la ligne
   if (stands.actif && stands.arrete) { frein = 1; gaz = 0; }
 
@@ -512,6 +523,8 @@ export class Voiture {
     this.s = s0; this.d = 0;
     this.pneu = this.P.pneu_depart;
     this.usurePneu = 0; this.usureFrein = (this.P.frein_usure_depart || 0) / 100; this.tempFrein = 200;
+    this.tempPneu = this.P.pneu_temp_depart ?? 80; this.gripTemp = Voiture.adherenceTemperature(this.tempPneu, this.pneu);
+    this.carburant = this.P.carburant_depart > 0 ? this.P.carburant_depart : Math.max(3, (this.P.tours || 5) * 1.3 * 1.05); this.carburantDepart = this.carburant;
     this.accLat = 0; this.accLong = 0; this.gaz = 0; this.frein = 0;
     this.contact = 0; this.contacts = 0; this.remises = 0; this.immobile = 0;
     this.grip = 1; this.gripTotal = 1;
@@ -524,6 +537,13 @@ export class Voiture {
   // Adhérence relative des pneus selon l'usure (1 = neufs)
   // Efficacité des freins selon l'usure (garnitures et disques amincis : moins de force de freinage). Connue du pilote comme la loi d'usure des pneus.
   static efficaciteFrein(w) { return 1 - 0.4 * w; }
+  // Adhérence selon la température de la gomme : cloche autour de la température idéale de la gomme (plus large côté froid que côté chaud).
+  static adherenceTemperature(T, gomme) {
+    const d = T - GOMMES[gomme].tOpt;
+    return Math.max(0.65, 1 - 0.3 * Math.pow(d / (d < 0 ? 40 : 30), 2));
+  }
+  // Surchauffe : au-delà de 20 °C au-dessus de la température idéale, la gomme se dégrade plus vite (cloques).
+  static surusure(T, gomme) { return 1 + Math.pow(Math.max(0, T - GOMMES[gomme].tOpt - 20) / 25, 2); }
   static adherenceUsure(w) {
     let g = 1 - 0.28 * Math.pow(w, 1.5);
     if (w > 0.85) g -= 0.45 * (w - 0.85) / 0.15;
@@ -536,7 +556,7 @@ export class Voiture {
     // Colonne de direction : asservissement 2e ordre (raideur, amortissement, vitesse limite)
     colonne(P, this, cmd.volant, dt, this.milieu.couple);
 
-    const m = C.masse * (1 + (P.pert_masse || 0) / 100);
+    const m = (C.masse + this.carburant) * (1 + (P.pert_masse || 0) / 100);         // voiture + pilote à vide, plus le carburant restant
     const v = this.v;
     const appui = 0.5 * C.rho * C.ClA * v * v;
     const vAir = v + this.milieu.vent;                       // vitesse par rapport à l'air (vent de face > 0)
@@ -544,7 +564,8 @@ export class Voiture {
     const N = m * G * Math.cos(Math.atan(pente)) + appui;
     this.grip = Voiture.adherenceUsure(this.usurePneu);
     this.gripTotal = this.grip * this.milieu.adh;
-    const mu = GOMMES[this.pneu].mu * this.gripTotal;
+    this.gripTemp = Voiture.adherenceTemperature(this.tempPneu, this.pneu);
+    const mu = GOMMES[this.pneu].mu * this.gripTotal * this.gripTemp;
 
     // Charges par essieu : poids, appui aérodynamique réparti, transfert longitudinal (accélération du pas précédent)
     const poids = m * G * Math.cos(Math.atan(pente));
@@ -574,7 +595,7 @@ export class Voiture {
     const rpmRoue = C.regimeMax * kmh / sr[this.rapportN - 1];
     this.rpm = Math.max(rpmRoue, 6000 + 1500 * this.gazReel);             // à l'arrêt ou presque : l'embrayage patine
     const puissanceRel = this.rpm < 6000 ? 0.55 : this.rpm < 9500 ? 0.55 + 0.45 * (this.rpm - 6000) / 3500 : this.rpm < 12200 ? 1 : Math.max(0.8, 1 - 0.2 * (this.rpm - 12200) / 1000);
-    const Fdemande = this.tPassage > 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
+    const Fdemande = this.tPassage > 0 || this.carburant <= 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
     const FfreinDem = this.freinReel * C.freinMax * fade * Voiture.efficaciteFrein(this.usureFrein);
     const FbrAv = Math.min(C.repartitionFrein * FfreinDem, 0.9 * FadhAv);
     const FbrAr = Math.min((1 - C.repartitionFrein) * FfreinDem, 0.9 * FadhAr);
@@ -593,11 +614,12 @@ export class Voiture {
     // longueur de relaxation ; intégration en sous-pas pour la raideur des pneus.
     const delta = this.delta, cd = Math.cos(delta), sd = Math.sin(delta);
     const nSous = 4, hs = dt / nSous;
-    let vx = this.v, vy = this.vy, r = this.r;
+    let vx = this.v, vy = this.vy, r = this.r, alfL = 0, alrL = 0;
     const vx0 = vx;
     for (let k = 0; k < nSous; k++) {
       const vxe = Math.max(vx, 4);
       const alf = Math.atan((vy + lf * r) / vxe) - delta, alr = Math.atan((vy - lr * r) / vxe);
+      alfL = alf; alrL = alr;
       const cible = (D, al) => -D * Math.sin(C.pneuC * Math.atan(C.pneuB * al));
       const tau = Math.min(1, Math.max(vx, 3) / C.pneuRelax * hs);
       this.Fyf += (cible(DyAv, alf) - this.Fyf) * tau;
@@ -628,7 +650,17 @@ export class Voiture {
     // Usure des pneus (sollicitation par rapport à l'adhérence de gommes neuves)
     const F0 = GOMMES[this.pneu].mu * N;
     const usage = Math.hypot(Flat / F0, Math.min(Math.abs(Fdrive - Fbrake), FlongMax) / F0);
-    this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * usage * usage * dt);
+    this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * usage * usage * Voiture.surusure(this.tempPneu, this.pneu) * dt);
+    // Température des pneus : la puissance dissipée par le glissement (force latérale × vitesse de glissement, force longitudinale × glissement
+    // longitudinal estimé à 4 %) et par le roulement chauffe la gomme ; l'air et la piste la refroidissent (d'autant plus que la voiture va vite).
+    const Pglis = Math.abs(this.Fyf) * v * Math.abs(Math.sin(alfL)) + Math.abs(this.Fyr) * v * Math.abs(Math.sin(alrL)) + 0.04 * (Math.abs(FxAv) + Math.abs(FxAr)) * v;
+    const Proul = C.roulement * m * G * v;
+    const Tpiste = P.pert_temp_piste ?? 35;
+    this.tempPneu += ((C.pneuPartGlissement * Pglis + C.pneuPartRoulement * Proul) - (C.pneuH0 + C.pneuH1 * v) * (this.tempPneu - Tpiste)) / C.pneuCth * dt;
+    // Carburant : débit proportionnel à la puissance mécanique fournie (rendement thermique), borné par le débit maximal autorisé
+    const Pmeca = Math.max(0, Fdrive) * v / C.rendement;
+    this.debit = this.carburant > 0 ? Math.min(C.debitMax, Pmeca / (C.rendementThermique * C.pci) + C.debitRalenti) : 0;
+    this.carburant = Math.max(0, this.carburant - this.debit * dt);
     // Freins : échauffement, refroidissement, usure
     const Pb = Fbrake * v;
     const h = C.freinH0 + C.freinH1 * v;
@@ -675,7 +707,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -824,11 +856,25 @@ export class Course {
     this.nbTours = this.params.tours;
   }
 
+  // Marge de carburant (kg) : carburant restant moins ce que les tours restants vont consommer, d'après la consommation du dernier tour
+  // (0 tant qu'aucun tour n'est terminé : le pilote ne sait pas encore ce qu'il consomme).
+  margeCarburant(v, e) {
+    if (!e.consoTour) return 0;
+    const restants = this.nbTours - e.tourCourant + 1 - v.s / v.piste.L;
+    return v.carburant - e.consoTour * restants;
+  }
+
   // --- règles --------------------------------------------------------------------------------------------------
+  // Adhérence de la gomme que connaît le pilote, par rapport à la gomme moyenne neuve à sa température idéale : composition, et température
+  // des pneus si le pilote la lit (capteurs infrarouges) et connaît la fenêtre de la gomme.
+  rapportGomme(v) {
+    return GOMMES[v.pneu].mu / GOMMES.moyen.mu * (v.P.pneu_temp_pilote === "non" ? 1 : Voiture.adherenceTemperature(v.tempPneu, v.pneu));
+  }
+
   prudenceEffective(v, e) {
     const P = v.P;
     let p = P.prudence;
-    p *= GOMMES[v.pneu].mu / GOMMES.moyen.mu;                // le pilote connaît sa gomme : moins d'adhérence, moins d'audace
+    p *= this.rapportGomme(v);                              // le pilote connaît sa gomme (et lit sa température) : moins d'adhérence, moins d'audace
     if (P.eco_seuil > 0 && v.usurePneu * 100 >= P.eco_seuil) p -= P.eco_reduc;
     const restants = this.nbTours - e.tourCourant + 1;
     if (P.attaque_tours > 0 && restants <= P.attaque_tours) p += P.attaque_bonus;
@@ -901,7 +947,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, rapportGomme: this.rapportGomme(v), masse: CONSTANTES.masse + v.carburant, carburantMarge: this.margeCarburant(v, e), consoTour: e.consoTour, tempPneu: v.tempPneu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
@@ -926,6 +972,8 @@ export class Course {
       const sAvant = v.s;
       v.pas(DT, e.commandeAppliquee, pente);
       this.suivre(v, e, sAvant, DT);
+      if (v.carburant <= 0 && !e.panneSeche) { e.panneSeche = true; e.journal.push({ t: this.t, texte: "Panne sèche : plus de carburant, le moteur ne fournit plus de puissance" }); }
+      if (e.panneSeche && v.v < 0.5 && !this.termine) { this.termine = true; e.abandon = true; e.journal.push({ t: this.t, texte: `Abandon : voiture arrêtée faute de carburant au tour ${e.tourCourant}` }); }
     });
     this.tTrace += DT;
     if (this.tTrace >= PERIODE_TRACE) {
@@ -934,7 +982,7 @@ export class Course {
         const e = this.etats[i];
         this.traces[i].pousser({
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
-          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal / v.P.mu_sup,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
           prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
         });
       });
@@ -966,7 +1014,7 @@ export class Course {
       if (e.arretChrono >= v.P.arret_duree && (!e.arretManuel || e.liberer)) {
         e.arretManuel = false; e.liberer = false;
         const avant = v.pneu, usure = v.usurePneu;
-        v.pneu = v.P.pneu_arret; v.usurePneu = 0;
+        v.pneu = v.P.pneu_arret; v.usurePneu = 0; v.tempPneu = v.P.pneu_temp_depart ?? 80;          // pneus neufs sortis des couvertures chauffantes
         e.arrets.push({ tour: e.tourCourant, t: this.t, avant, usure, apres: v.pneu, motif: e.arretMotif });
         e.journal.push({ t: this.t, texte: `Pneus changés : ${avant} (${Math.round(usure * 100)} %) → ${v.pneu}` });
         e.arretPhase = "sortie"; e.arretDemande = false; e.sortieDepuis = this.t;
@@ -990,7 +1038,7 @@ export class Course {
     const temps = this.t - e.debutTour;
     const tour = {
       numero: e.tourCourant, temps, vmax: e.vmaxTour, vmoy: e.distTour / temps, pneu: v.pneu, usurePneu: v.usurePneu,
-      usureFrein: v.usureFrein, tempFreinMax: e.tempMax, secteurs: [...e.secteurs, temps - e.secteurs.reduce((a, b) => a + b, 0)],
+      usureFrein: v.usureFrein, tempFreinMax: e.tempMax, carburant: v.carburant, tempPneu: v.tempPneu, secteurs: [...e.secteurs, temps - e.secteurs.reduce((a, b) => a + b, 0)],
       arret: e.arretPhase !== "aucune", contacts: v.contacts, depart: e.tourCourant === 1, prudence: e.prudence, remises: v.remises,
     };
     this.tours.push(tour);
@@ -999,6 +1047,7 @@ export class Course {
     e.profilDDernier = e.profilD; e.profilD = [];
     e.profilEnCours = [];
     e.tourCourant++;
+    e.consoTour = (e.carburantDebutTour ?? v.carburantDepart) - v.carburant; e.carburantDebutTour = v.carburant;
     e.debutTour = this.t; e.vmaxTour = 0; e.distTour = 0; e.tempMax = v.tempFrein; e.secteurs = [];
     if (tour.numero >= this.nbTours) { this.termine = true; e.arrivee = this.t; }
   }
@@ -1012,7 +1061,7 @@ export class Course {
     return {
       t: this.t, termine: this.termine, tourCourant: Math.min(e.tourCourant, this.nbTours), nbTours: this.nbTours,
       tempsTour: this.t - e.debutTour, vmax: e.vmax, vmoy: this.t > 0 ? e.distTotale / this.t : 0, distTotale: e.distTotale,
-      usurePneu: v.usurePneu, usureFrein: v.usureFrein, tempFrein: v.tempFrein, pneu: v.pneu, contacts: v.contacts, remises: v.remises,
+      usurePneu: v.usurePneu, usureFrein: v.usureFrein, tempFrein: v.tempFrein, tempPneu: v.tempPneu, carburant: v.carburant, pneu: v.pneu, contacts: v.contacts, remises: v.remises,
       tours: fini, meilleur, arrets: e.arrets, journal: e.journal, arretPhase: e.arretPhase, prudence: e.prudence,
     };
   }
