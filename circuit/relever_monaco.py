@@ -576,6 +576,9 @@ def main():
         "x0": T["x0"], "y1": T["y1"], "pas": T["pas"], "nx": nx, "ny": ny, "echelle": 10,
         "origine_l93": list(ORIGINE), "source": "IGN LiDAR HD (MNT 50 cm), moyenné par mailles de 5 m"}), encoding="utf-8")
     print(f"terrain : {nx} × {ny} points, altitude {h.min():.1f}–{h.max():.1f} m")
+    # les bateaux du port (relevés par le LiDAR) sont remplacés par de la mer
+    import retirer_bateaux
+    retirer_bateaux.main()
 
     # ---------------------------------------------------------------- bâtiments
     sortie, ignores, sans_hauteur = [], 0, 0

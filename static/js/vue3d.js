@@ -539,7 +539,7 @@ export class Vue3D {
     ruban(ia, ib, (k, w) => -w + 0.15, (k, w) => -w + 0.35, 0.045, 0xf2f2f2);
     ruban(ia, ib, (k, w) => w - 0.35, (k, w) => w - 0.15, 0.045, 0xf2f2f2);
     // ligne jaune de sortie : bord gauche de la voie de sortie, sur la piste, le long du virage de Sainte-Dévote
-    ruban(idx(L + 150), idx(L + 228), (k, w) => -w - 0.1, (k, w) => -w + 0.1, 0.05, 0xf2c500);
+    ruban(idx(L + 150), idx(L + 185), (k, w) => -w - 0.1, (k, w) => -w + 0.1, 0.05, 0xf2c500);
     // lignes de limitation de vitesse (entrée et sortie) : bande blanche en travers
     for (const sl of [S.s_entree, S.s_sortie]) {
       const k = idx(sl) % n, w = V.largeur[k] / 2;
@@ -852,14 +852,10 @@ export class Vue3D {
       hab.add(boite(0.05, 0.62, 1.75, paroi, c * 0.285, 0.42, -0.22));            // parois intérieures du monocoque
       hab.add(boite(0.1, 0.055, 1.62, coussin, c * 0.3, 0.745, -0.17));           // bourrelet de l'ouverture
       hab.add(boite(0.012, 0.5, 1.6, rouge, c * 0.322, 0.5, -0.2));               // flanc extérieur (vu par-dessus le bourrelet)
-      hab.add(boite(0.07, 0.26, 0.3, coussin, c * 0.185, 0.9, 0.12));             // protections latérales de la tête
-      hab.add(barre([c * 0.13, 0.95, 0.32], [c * 0.07, 0.66, -0.3], 0.018, sangle));   // bretelles du harnais
-      hab.add(boite(0.1, 0.02, 0.02, new THREE.MeshLambertMaterial({ color: 0x888888 }), c * 0.06, 0.6, -0.3));   // boucle
     }
     const siege = boite(0.46, 0.66, 0.08, coussin, 0, 0.56, 0.36); siege.rotation.x = 0.3;
     hab.add(siege);
     hab.add(boite(0.46, 0.04, 1.15, coussin, 0, 0.22, -0.18));                    // assise
-    hab.add(boite(0.3, 0.24, 0.1, coussin, 0, 0.93, 0.33));                       // appui-tête
     hab.add(boite(0.6, 0.7, 0.05, paroi, 0, 0.45, 0.62));                         // cloison arrière
     // tablier : dessus du fuselage devant le volant, avec la prise de la colonne de direction
     hab.add(this.lofter([
@@ -1089,7 +1085,7 @@ export class Vue3D {
     const cockpit = mode === "cockpit" || vr;
     this.exterieur.visible = !cockpit;
     this.corps.visible = !cockpit || vr;         // pontons, plancher et rétroviseurs : dans le casque seulement (sur l'écran ils cachent la vue)
-    this.habitacle.visible = vr;                // le baquet n'est montré que dans le casque : sur l'écran il cacherait la moitié de la vue
+    this.habitacle.visible = cockpit;           // le baquet entoure le pilote, dans le casque comme sur l'écran (vue subjective)
     this.halo.visible = !cockpit || vr;
     this.interieur.visible = vr;
     this.cockpit.visible = true;
