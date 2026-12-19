@@ -293,7 +293,7 @@ export function colonne(P, etat, consigne, dt, couple = 0) {
 // Seule la première consigne est appliquée ; tout est recalculé à la décision suivante (horizon fuyant). Résolution : descente par coordonnée
 // avec pas de Newton (3 mesures du coût par variable), en repartant de la solution précédente.
 function directionPredictive(P, E, c) {
-  const { pts, cx, cy, kap, vperm, v, delta0, ddelta0, volantInit, rangement, prud } = c;
+  const { pts, cx, cy, kap, vperm, v, delta0, ddelta0, volantInit, rangement, prud, tau = 0, hist = [], tNow = 0 } = c;
   const N = pts.length, L = CONSTANTES.empattement, dMax = CONSTANTES.braquageMax;
   const vmaxB = P.dir_vmax * Math.PI / 180;
   // Trajectoire souhaitée : milieu de piste décalé (corde à l'intérieur, ouverture avant le virage, rangement au stand)
@@ -317,7 +317,10 @@ function directionPredictive(P, E, c) {
   // Horizon, paliers de commande
   const NP = 24, NB = 6;
   const H = Math.max(P.mpc_horizon, 25 / Math.max(v, 1));
-  const dtp = Math.min(H, 4) / NP;
+  // Retard de commande : les consignes émises il y a moins de tau secondes ne sont pas encore appliquées. Pendant tau, la voiture reçoit donc les consignes
+  // déjà émises (connues) ; les paliers à optimiser ne commencent qu'après (principe du prédicteur de Smith).
+  const Hp = Math.max(Math.min(H, 4), tau + 0.8);
+  const dtp = Hp / NP;
   const aMax = Math.max(8, (P.mu_sup * prud) * G + P.appui_sup * v * v);
   const vplan = (s) => {
     let i = 0; while (i < N - 1 && pts[i].s < s) i++;
@@ -326,16 +329,25 @@ function directionPredictive(P, E, c) {
   const kp = P.dir_kp, kd = P.dir_kd;
   const u0 = E.mpcU0 ?? delta0;
   const sortie = { chemin: null };
+  const nSous = Math.max(1, Math.ceil(dtp / 0.01)), hs = dtp / nSous;
+  const consEnAttente = new Float64Array(NP * nSous).fill(NaN), bloc = new Int8Array(NP * nSous);
+  for (let n = 0; n < NP * nSous; n++) {
+    const tr = n * hs;
+    if (tr < tau) {
+      const q = tNow + tr - tau;
+      let m = hist.length - 1; while (m > 0 && hist[m].t > q) m--;
+      consEnAttente[n] = hist.length ? hist[m].u : delta0;
+    } else bloc[n] = Math.min(NB - 1, Math.floor((tr - tau) / Math.max(1e-6, Hp - tau) * NB));
+  }
   const cout = (u, garder) => {
     let x = 0, y = 0, th = 0, d = delta0, dd = ddelta0, s = 0, j = 0, J = 0, uPrec = u0;
-    const nSous = Math.max(1, Math.ceil(dtp / 0.01)), hs = dtp / nSous;
     if (garder) sortie.chemin = [];
+    for (let b = 0; b < NB; b++) { J += P.mpc_r_var * (u[b] - uPrec) ** 2 + 0.5 * u[b] * u[b]; uPrec = u[b]; }
     for (let k = 0; k < NP; k++) {
-      const b = Math.min(NB - 1, Math.floor(k * NB / NP));
-      if (k === 0 || b !== Math.min(NB - 1, Math.floor((k - 1) * NB / NP))) { J += P.mpc_r_var * (u[b] - uPrec) ** 2 + 0.5 * u[b] * u[b]; uPrec = u[b]; }
       const vk = vplan(s);
       for (let q = 0; q < nSous; q++) {
-        let acc = kp * (u[b] - d) - kd * dd;
+        const n = k * nSous + q, cons = consEnAttente[n] === consEnAttente[n] ? consEnAttente[n] : u[bloc[n]];
+        let acc = kp * (cons - d) - kd * dd;
         dd = Math.max(-vmaxB, Math.min(vmaxB, dd + acc * hs));
         d = Math.max(-dMax, Math.min(dMax, d + dd * hs));
         x += vk * Math.cos(th) * hs; y += vk * Math.sin(th) * hs; th += vk * Math.tan(d) / L * hs; s += vk * hs;
@@ -375,6 +387,42 @@ function directionPredictive(P, E, c) {
   return { volant: u[0], chemin: sortie.chemin, cout: J0, ref: Array.from({ length: N }, (_, i) => [rx[i], ry[i]]) };
 }
 
+// Estimation du retard de commande (identification) : le pilote ne connaît pas le retard de sa chaîne de commande, mais il connaît la colonne de
+// direction (raideur, amortissement, limite de vitesse). Toutes les 0,5 s, il rejoue ses dernières consignes de volant dans le modèle de la colonne
+// avec chaque retard candidat (0 à 300 ms) et garde celui dont l'angle simulé colle le mieux à l'angle mesuré. L'estimation n'est mise à jour que
+// si les consignes ont assez varié (excitation suffisante) : sur un volant constant, le retard est invisible.
+function estimerRetard(P, E, mes) {
+  const mode = P.dir_retard_comp;
+  if (mode === "non") return 0;
+  if (mode === "fixée") return (P.dir_retard_val || 0) / 1000;
+  E.tauEst ??= 0;
+  const Hm = E.histMesure ??= [];
+  Hm.push({ t: mes.t, d: mes.delta ?? 0, dd: mes.ddelta ?? 0 });
+  while (Hm.length && Hm[0].t < mes.t - 1.6) Hm.shift();
+  E.nEst = (E.nEst || 0) + 1;
+  const C = E.histCmd;
+  if (E.nEst % 12 !== 0 || Hm.length < 30 || !C || C.length < 10) return E.tauEst;
+  const vmaxB = P.dir_vmax * Math.PI / 180, dMax = CONSTANTES.braquageMax, h = 0.01;
+  const emis = (t) => { let m = C.length - 1; while (m > 0 && C[m].t > t) m--; return C[m].u; };
+  const erreurs = [];
+  for (let k = 0; k <= 30; k++) {
+    const tau = k * 0.01;
+    let d = Hm[0].d, dd = Hm[0].dd, err = 0, m = 1;
+    for (let t = Hm[0].t; t < mes.t && m < Hm.length; t += h) {
+      dd = Math.max(-vmaxB, Math.min(vmaxB, dd + (P.dir_kp * (emis(t - tau) - d) - P.dir_kd * dd) * h));
+      d = Math.max(-dMax, Math.min(dMax, d + dd * h));
+      if (t + h >= Hm[m].t) { err += (d - Hm[m].d) ** 2; m++; }
+    }
+    erreurs.push(err);
+  }
+  const eMin = Math.min(...erreurs), eMax = Math.max(...erreurs);
+  // Qualité de l'ajustement : si même le meilleur retard n'explique pas la mesure (couple perturbateur sur la colonne, saturation), on ne s'y fie pas
+  let moy = 0; for (const q of Hm) moy += q.d; moy /= Hm.length;
+  let energie = 0; for (const q of Hm) energie += (q.d - moy) ** 2;
+  if (eMax - eMin > 2e-4 && eMax > 3 * eMin && eMin < P.dir_retard_qualite * energie) E.tauEst += 0.5 * (0.01 * erreurs.indexOf(eMin) - E.tauEst);      // excitation suffisante : mise à jour
+  return E.tauEst;
+}
+
 export function decider(cap, mes, P, E) {
   if (mes.masse) P = { ...P, appui_sup: P.appui_sup * CONSTANTES.masse / mes.masse };      // le pilote connaît sa masse (carburant) : l'appui par kg change
   const pts = cap.points;
@@ -383,6 +431,7 @@ export function decider(cap, mes, P, E) {
   // prudence effective selon les règles de tactique (calculée par la course, lue dans mes)
   estimerAdherence(P, E, mes);
   memoriserCircuit(P, E, mes);
+  const tau = estimerRetard(P, E, mes);               // retard de la chaîne de commande, estimé ou supposé
   const prud = mes.prudence * E.adh;                    // prudence de la course, corrigée par l'adhérence estimée
 
   // Milieu de piste et courbure estimée en chaque point
@@ -482,6 +531,7 @@ export function decider(cap, mes, P, E) {
     rangement = stands.rangement * (stands.libere ? Math.max(0, Math.min(1, (dl + 25) / 25)) : Math.max(0, Math.min(1, (60 - dl) / 35)));
   }
   const mpcInfo = directionPredictive(P, E, {
+    tau, hist: E.histCmd ?? [], tNow: mes.t,
     pts, cx, cy, kap, vperm, v, delta0: mes.delta ?? 0, ddelta0: mes.ddelta ?? 0, rangement, prud,
     volantInit: Math.atan(CONSTANTES.empattement * kap[Math.min(3, N - 1)]),
   });
@@ -489,6 +539,9 @@ export function decider(cap, mes, P, E) {
   // Filtre passe-bas sur la consigne de volant (constante de temps dir_filtre) : atténue le bruit, ajoute du retard
   if (P.dir_filtre > 0 && E.volantFiltre !== undefined) volant = E.volantFiltre += (volant - E.volantFiltre) * mes.dt / (P.dir_filtre + mes.dt);
   else E.volantFiltre = volant;
+  (E.histCmd ??= []).push({ t: mes.t, u: volant });                    // consigne émise : elle ne sera appliquée qu'après le retard
+  while (E.histCmd.length > 150) E.histCmd.shift();
+  E.tau = tau;
   const pointVise = mpcInfo.chemin[Math.min(mpcInfo.chemin.length - 1, 7)] || [0, 0];       // point de la trajectoire prédite, pour l'affichage
 
   // Cercle d'adhérence : ce que le volant demande latéralement n'est plus disponible pour accélérer (pas de pleins gaz tant que la voiture est braquée)
@@ -707,7 +760,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -947,7 +1000,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, rapportGomme: this.rapportGomme(v), masse: CONSTANTES.masse + v.carburant, carburantMarge: this.margeCarburant(v, e), consoTour: e.consoTour, tempPneu: v.tempPneu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, t: this.t, rapportGomme: this.rapportGomme(v), masse: CONSTANTES.masse + v.carburant, carburantMarge: this.margeCarburant(v, e), consoTour: e.consoTour, tempPneu: v.tempPneu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
@@ -967,6 +1020,10 @@ export class Course {
         const h = e.historique;
         while (h.length > 2 && h[1].t <= this.t - retard) h.shift();
         e.commandeAppliquee = h[0].t <= this.t - retard ? h[0].cmd : { volant: 0, gaz: 0, frein: 0 };
+        // retard limité à la direction ou aux pédales : l'autre voie reçoit la commande décidée aussitôt
+        const cible = v.P.pert_retard_cible;
+        if (cible === "direction") e.commandeAppliquee = { ...e.commande, volant: e.commandeAppliquee.volant };
+        else if (cible === "pédales") e.commandeAppliquee = { ...e.commandeAppliquee, volant: e.commande.volant };
       } else { e.commandeAppliquee = e.commande; if (e.historique.length > 2) e.historique.splice(0, e.historique.length - 1); }
       const pente = v.piste.pente(v.s);
       const sAvant = v.s;
@@ -982,7 +1039,7 @@ export class Course {
         const e = this.etats[i];
         this.traces[i].pousser({
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
-          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
           prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
         });
       });
