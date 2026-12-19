@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur" };
 
 let schema, enregistres, appliquer;
+let voitureCourante = "1";            // voiture dont les pages montrent les réglages : "1" (voiture principale) ou "2" (fantôme)
 const sections = new Map();           // id de section -> <fieldset>
 const registre = {};                  // clé -> { div, num, range } (les champs ne sont pas tous dans le document : pages masquées ou pas encore montées)
 const ecouteurs = [];
@@ -36,7 +37,7 @@ function creerChamp(p) {
     saisie = `<input type="range" data-pour="${p.cle}" min="${p.min}" max="${p.max}" step="${p.pas}" aria-label="${p.libelle} (curseur)" tabindex="-1">` +
       `<input id="${id}" name="${p.cle}" form="form-reglages" type="number" min="${p.min}" max="${p.max}" step="${p.pas}" inputmode="decimal">`;
   }
-  d.innerHTML = `<label for="${id}">${p.libelle}${p.unite ? `<span class="unite">(${p.unite})</span>` : ""}</label><div class="saisie">${saisie}</div><span class="aide">${p.aide}</span>`;
+  d.innerHTML = `<label for="${id}">${p.libelle}${p.unite ? `<span class="unite">(${p.unite})</span>` : ""}${p.portee === "course" ? '<span class="commun">commun aux deux voitures</span>' : ""}</label><div class="saisie">${saisie}</div><span class="aide">${p.aide}</span>`;
   registre[p.cle] = { div: d, num: d.querySelector("[name]"), range: d.querySelector("input[type=range]") };
   return d;
 }
@@ -53,16 +54,39 @@ export async function chargerEnregistres(sch) {
   let brut = {};
   try { brut = JSON.parse(localStorage.getItem(CLE_REGLAGES)) || {}; } catch { /* rien d'enregistré */ }
   const res = { course: {}, voitures: { "1": {} } };
+  if (brut.voitures?.["2"]) res.voitures["2"] = {};
   for (const p of sch.parametres) {
-    const v = (p.portee === "course" ? brut.course : brut.voitures?.["1"])?.[p.cle];
-    const bon = p.type === "choix" ? p.choix.includes(v) : (typeof v === "number" && v >= p.min && v <= p.max);
-    (p.portee === "course" ? res.course : res.voitures["1"])[p.cle] = bon ? v : p.defaut;
+    for (const num of Object.keys(res.voitures).concat(p.portee === "course" ? ["course"] : [])) {
+      const v = (num === "course" ? brut.course : brut.voitures?.[num])?.[p.cle];
+      const bon = p.type === "choix" ? p.choix.includes(v) : (typeof v === "number" && v >= p.min && v <= p.max);
+      if (num === "course") res.course[p.cle] = bon ? v : p.defaut;
+      else if (p.portee !== "course") res.voitures[num][p.cle] = bon ? v : p.defaut;
+    }
   }
   return res;
 }
 
 export const section = (id) => sections.get(id);
-export const valeursEnregistrees = () => ({ ...enregistres.course, ...enregistres.voitures["1"] });
+// Réglages enregistrés d'une voiture : ceux de l'épreuve (communs) et les siens ; le fantôme reprend ceux de la voiture 1 tant qu'il n'a pas les siens
+export const valeursDe = (num) => ({ ...enregistres.course, ...(enregistres.voitures[num] ?? enregistres.voitures["1"]) });
+export const valeursEnregistrees = () => valeursDe(voitureCourante);
+export const voitureActive = () => voitureCourante;
+const ecouteursVoiture = [];
+export const surChangementVoiture = (f) => ecouteursVoiture.push(f);
+// Change la voiture dont on règle les pages (l'appelant a déjà traité les saisies non enregistrées)
+export function choisirVoiture(num) {
+  voitureCourante = String(num);
+  document.body.dataset.voiture = voitureCourante;
+  remplir(valeursEnregistrees());
+  for (const f of ecouteursVoiture) f(voitureCourante);
+}
+// Charge dans les champs de la voiture réglée les réglages enregistrés de l'autre voiture (sans enregistrer) ; ceux de l'épreuve ne bougent pas
+export function copierDeLAutre() {
+  const autre = voitureCourante === "1" ? "2" : "1";
+  const src = enregistres.voitures[autre] ?? enregistres.voitures["1"];
+  const base = lire();
+  remplir({ ...base, ...src });
+}
 
 export function remplir(valeurs) {
   for (const p of schema.parametres) {
@@ -132,12 +156,15 @@ export async function enregistrer() {
       throw new Error(msg);
     }
   }
-  const corps = { course: {}, voitures: { "1": {} } };
-  for (const p of schema.parametres) (p.portee === "course" ? corps.course : corps.voitures["1"])[p.cle] = v[p.cle];
+  const corps = { course: {}, voitures: {} };
+  for (const num of Object.keys(enregistres.voitures)) corps.voitures[num] = { ...enregistres.voitures[num] };
+  corps.voitures[voitureCourante] ??= {};
+  for (const p of schema.parametres) (p.portee === "course" ? corps.course : corps.voitures[voitureCourante])[p.cle] = v[p.cle];
+  if (v.fantome === "oui" && !corps.voitures["2"]) corps.voitures["2"] = { ...corps.voitures["1"] };     // premier fantôme : mêmes réglages que la voiture 1
   if (modeLocal) {                        // version en ligne : réglages gardés dans ce navigateur
     try { localStorage.setItem(CLE_REGLAGES, JSON.stringify(corps)); } catch { afficherErreur("Ce navigateur refuse de garder les réglages."); throw new Error("stockage"); }
     enregistres = corps;
-    appliquer(valeursEnregistrees());
+    appliquer();
     majEtat();
     return;
   }
@@ -151,7 +178,7 @@ export async function enregistrer() {
   const rep = await r.json();
   if (!r.ok) { afficherErreur(rep.erreur || "Enregistrement impossible."); throw new Error(rep.erreur); }
   enregistres = rep;
-  appliquer(valeursEnregistrees());       // appliqué tout de suite à la course en cours
+  appliquer();       // appliqué tout de suite à la course en cours
   majEtat();
 }
 

@@ -27,6 +27,13 @@
     <button type="button" id="b-annuler" disabled title="Revient aux réglages enregistrés">Annuler</button>
   </div>
 </div>
+<div class="barre-voiture" id="barre-voiture" role="group" aria-label="Voiture dont on règle les pages" hidden>
+  <span class="etiquette">Réglages de</span>
+  <button type="button" data-voiture="1" aria-pressed="true" title="Voiture principale (pilotée dans la vue 3D)"><i class="pastille rouge"></i>Voiture 1</button>
+  <button type="button" data-voiture="2" aria-pressed="false" title="Voiture fantôme : roule en même temps, sans gêner ni être gênée"><i class="pastille bleue"></i>Fantôme</button>
+  <button type="button" id="b-copier" class="discret" title="Charge dans les champs les réglages enregistrés de l'autre voiture (à enregistrer ensuite)">Copier les réglages du fantôme</button>
+  <span class="note-fantome" id="note-fantome" hidden>Le fantôme est désactivé : réglage « Voiture fantôme » de la page Perturbations (Épreuve).</span>
+</div>
 <p class="message erreur" id="erreur-reglages" role="alert" hidden></p>
 <form id="form-reglages" data-saisie novalidate hidden></form>
 
@@ -56,6 +63,7 @@
         </g>
       </svg>
     </div>
+    <div class="hud-fantome" id="h-fantome" hidden></div>
     <div class="hud hud-pneus" id="h-pneus"></div>
     <div class="annonce" id="annonce" hidden></div>
   </section>
@@ -71,12 +79,17 @@
         <div class="tuiles" id="tuiles"></div>
         <h2>Vitesse sur le tour</h2>
         <canvas id="courbe" width="560" height="170"></canvas>
-        <p class="legende"><i class="l1"></i> tour en cours <i class="l2"></i> meilleur tour</p>
+        <p class="legende"><i class="l1"></i> tour en cours <i class="l2"></i> meilleur tour <i class="l3" id="leg-fantome" hidden></i><span id="leg-fantome-t" hidden> fantôme</span></p>
         <h2>Plan et capteurs</h2>
         <div class="deux">
           <figure><canvas id="plan" width="260" height="260"></canvas><figcaption>Plan du circuit</figcaption></figure>
           <figure><canvas id="radar" width="260" height="260"></canvas><figcaption>Ce que voient les capteurs (vue du dessus, la voiture au centre bas)</figcaption></figure>
         </div>
+        <section id="bloc-fantome" hidden>
+          <h2><i class="pastille bleue"></i>Voiture fantôme</h2>
+          <p class="legende" id="resume-fantome"></p>
+          <div class="defile"><table class="tableau" id="tours-fantome"><thead><tr><th>Tour</th><th>Voiture 1</th><th>Fantôme</th><th>Écart du fantôme</th></tr></thead><tbody></tbody></table></div>
+        </section>
         <h2>Tours</h2>
         <div class="defile"><table class="tableau" id="tours"><thead><tr><th>Tour</th><th>Temps</th><th>S1</th><th>S2</th><th>S3</th><th>Vmax</th><th>Vmoy</th><th>Pneus</th><th>Usure pneus</th><th>Usure freins</th></tr></thead><tbody></tbody></table></div>
         <h2>Événements</h2>

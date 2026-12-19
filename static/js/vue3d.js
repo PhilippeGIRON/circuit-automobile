@@ -95,6 +95,7 @@ export class Vue3D {
     this.mode = "cockpit";
     this.construireMonde();
     this.construireVoiture();
+    this.construireFantome();
     this.redimensionner();
     window.addEventListener("resize", () => this.redimensionner());
   }
@@ -947,6 +948,42 @@ export class Vue3D {
   sortirVR() { this.r.xr.getSession()?.end(); }
 
   // Place la caméra et la voiture selon l'état de la voiture ; mode : "cockpit" ou "poursuite"
+  // Voiture fantôme : copie transparente de la carrosserie de la voiture, teintée de bleu (les pièces rouges deviennent bleues). Les parties vues du
+  // pilote seulement (baquet, volant, afficheur, caméra) n'y sont pas ; les roues ne tournent pas.
+  construireFantome() {
+    const g = new THREE.Group();
+    this.matGommeF = new THREE.MeshBasicMaterial({ color: 0xf2c200, transparent: true, opacity: 0.5, depthWrite: false });
+    for (const partie of [this.cockpit, this.corps, this.exterieur, this.halo]) {
+      if (!partie) continue;
+      const c = partie.clone(true);
+      c.visible = true;
+      c.traverse((o) => {
+        if (!o.isMesh) return;
+        o.renderOrder = 5;
+        if (o.material === this.matGomme) { o.material = this.matGommeF; return; }
+        const m = o.material.clone();
+        const col = m.color;
+        if (col && col.r > 1.6 * col.g && col.r > 1.6 * col.b) col.setRGB(0.12, 0.42, 0.95);       // pièces rouges -> bleu
+        m.transparent = true; m.opacity = 0.42; m.depthWrite = false;
+        o.material = m;
+      });
+      g.add(c);
+    }
+    g.visible = false;
+    this.fantome = g;
+    this.scene.add(g);
+  }
+  // Place le fantôme (voiture du moteur, ou null pour le cacher)
+  fixerFantome(v, pente) {
+    const g = this.fantome;
+    if (!g) return;
+    if (!v) { g.visible = false; return; }
+    g.visible = true;
+    g.position.copy(aT(v.x, v.y, v.z));
+    g.rotation.order = "YXZ";
+    g.rotation.set(Math.atan(pente) * (this.enVR ? 0.6 : 1), -v.cap, 0);
+    this.matGommeF.color.set(v.couleurGomme || "#f2c200");
+  }
   mettreAJour(v, mode, pente) {
     const g = this.voiture;
     g.position.copy(aT(v.x, v.y, v.z));

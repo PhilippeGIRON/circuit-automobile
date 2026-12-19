@@ -27,6 +27,10 @@ Plusieurs voitures, chacune avec ses réglages.
 
 `node essais/essai_moteur.mjs 5` (5 tours) ; `node essais/essai_moteur.mjs 12 arret_usure=18` (réglage modifié).
 
+## Voiture fantôme
+
+Réglage « Voiture fantôme » (page Perturbations, section Épreuve) : une seconde voiture, bleue et transparente, roule en même temps sur le même circuit, sans gêner la première ni être gênée. Elle a ses **propres réglages** : la barre « Réglages de : Voiture 1 | Fantôme » sous les pages d'étude choisit la voiture dont on modifie les pages (les figures et oscilloscopes suivent). L'épreuve (nombre de tours, graine) et les perturbations de la piste sont communes ; « Copier les réglages de l'autre voiture » part d'un jeu pour faire varier un seul réglage. La page Course affiche l'écart en direct (mètres et secondes), le tableau des tours comparés, les profils de vitesse et la position du fantôme sur le plan.
+
 ## Étalonnage
 
 `node essais/etalonnage.mjs` compare le modèle à la réalité et mesure ce que le pilote fait de la voiture. Il calcule le **tour théorique** de la voiture (trajectoire de courbure minimale, vitesse limite en chaque point, passes d'accélération et de freinage sur le cercle d'adhérence : une borne, sans pilote), puis fait rouler le pilote.

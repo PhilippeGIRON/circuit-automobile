@@ -705,6 +705,7 @@ export const PAGES = [
       "<b>Retard</b> : il ajoute un déphasage qui peut rendre instable une boucle bien réglée sans retard.",
     ],
     experiences: [
+      "Activez la « Voiture fantôme » (section Épreuve), enregistrez, puis choisissez « Fantôme » dans la barre sous les pages : changez un seul réglage (par exemple les pneus ou la répartition du freinage) et comparez les deux voitures sur la page Course (écart en direct, tableau des tours, profils de vitesse). Les perturbations de la piste sont les mêmes pour les deux : seule la voiture change.",
       "Mesurez la robustesse : tour avec bruit 0,3 m ; puis activez le lissage 3 (page « Capteurs »).",
       "Un retard de 100 ms avec les réglages par défaut : que se passe-t-il à Sainte-Dévote ? Comment adapter Kp et Kd ?",
       "Une zone glissante de 50 % dans la chicane : le pilote la voit-il venir ? Que faudrait-il programmer ?",

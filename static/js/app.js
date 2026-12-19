@@ -17,8 +17,8 @@ const fmtTour = (t) => (t === null || t === undefined ? "—" : `${Math.floor(t 
 const kmh = (v) => Math.round(v * 3.6);
 const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur" };
 
-let piste, schema, course, vue, enregistres = null;     // enregistres : { course: {...}, voitures: { "1": {...} } }
-const valeursEnregistrees = () => reglages.valeursEnregistrees();
+let piste, schema, course, fantome = null, vue, enregistres = null;     // enregistres : { course: {...}, voitures: { "1": {...} } }
+const valeursEnregistrees = () => reglages.valeursDe("1");
 const confirmerSaisies = () => reglages.confirmerSaisies();
 let pageActive = "course";
 let enPause = false, modeVue = "cockpit";
@@ -45,10 +45,45 @@ function afficherPage(id) {
   for (const s of document.querySelectorAll(".page-etude")) s.hidden = s.id !== `page-${id}`;
   for (const b of document.querySelectorAll("#pages-nav button")) b.setAttribute("aria-selected", String(b.dataset.page === id));
   document.title = `Circuit automobile — ${pages.PAGES.find((p) => p.id === id).titre}`;
+  if (typeof majBarreVoiture === "function" && course) majBarreVoiture();
   if (course_) { vue?.redimensionner(); majFleches(); }
   else { zonePages.scrollTop = 0; pages.activer(id); majFlechesPages(); }
 }
 window.addEventListener("hashchange", () => afficherPage(location.hash.slice(1)));
+
+// Voiture dont les pages montrent les réglages (et les oscilloscopes) : la voiture 1, ou le fantôme s'il existe
+const coursePage = () => (reglages.voitureActive() === "2" && fantome ? fantome : course);
+function majBarreVoiture() {
+  for (const b of document.querySelectorAll("#barre-voiture [data-voiture]")) b.setAttribute("aria-pressed", String(b.dataset.voiture === reglages.voitureActive()));
+  const actif = reglages.valeursDe("1").fantome === "oui";
+  const deux = reglages.voitureActive() === "2";
+  $("note-fantome").hidden = !(deux && !actif);
+  $("b-copier").textContent = deux ? "Copier les réglages de la voiture 1" : "Copier les réglages du fantôme";
+  $("barre-voiture").hidden = pageActive === "course";
+}
+for (const b of document.querySelectorAll("#barre-voiture [data-voiture]")) {
+  b.addEventListener("click", async () => {
+    if (b.dataset.voiture === reglages.voitureActive()) return;
+    if (!(await confirmerSaisies())) return;
+    reglages.choisirVoiture(b.dataset.voiture);
+    majBarreVoiture();
+    pages.actualiser();
+  });
+}
+$("b-copier").addEventListener("click", () => reglages.copierDeLAutre());
+reglages.surChangementVoiture(majBarreVoiture);
+
+// Applique les réglages enregistrés aux deux voitures ; crée ou supprime le fantôme selon le réglage « Voiture fantôme »
+function appliquerReglages() {
+  if (!course) return;
+  course.changerParametres(reglages.valeursDe("1"));
+  const veut = reglages.valeursDe("1").fantome === "oui";
+  if (veut && !fantome) fantome = new Course(piste, reglages.valeursDe("2"), schema);          // rattrape le temps de la course en cours dans la boucle
+  else if (!veut && fantome) { fantome = null; vue?.fixerFantome(null); }
+  if (fantome) fantome.changerParametres(reglages.valeursDe("2"));
+  document.body.classList.toggle("avec-fantome", !!fantome);
+  majBarreVoiture();
+}
 
 // Flèches « haut de page » des pages d'étude (zone qui défile)
 const flechesPages = document.querySelectorAll("#cadre-pages .haut-de-page");
@@ -151,8 +186,37 @@ function afficherResultats(r, v, e) {
   }
 }
 
+// --- Voiture fantôme : écart en direct et comparaison des tours ---
+function afficherFantome(r, v) {
+  const bloc = $("bloc-fantome"), chip = $("h-fantome");
+  bloc.hidden = !fantome; chip.hidden = !fantome;
+  $("leg-fantome").hidden = !fantome; $("leg-fantome-t").hidden = !fantome;
+  if (!fantome) return;
+  const L = piste.L, vf = fantome.voitures[0], rf = fantome.resume();
+  // distance parcourue depuis le départ : tours entiers + abscisse (le départ est à 5 m après la ligne)
+  const dist = (c, w) => (c.etats[0].tourCourant - 1) * L + w.s;
+  const ecart = dist(fantome, vf) - dist(course, v);                      // > 0 : le fantôme est devant
+  const sec = Math.abs(ecart) / Math.max(v.v, 10);
+  chip.innerHTML = `<i class="pastille bleue"></i>Fantôme : ${Math.abs(ecart) < 1 ? "à hauteur" : `${Math.round(Math.abs(ecart))} m ${ecart > 0 ? "devant" : "derrière"} · ${sec.toFixed(1)} s`}`;
+  const n = Math.max(r.tours.length, rf.tours.length);
+  const cles = `${r.tours.length}/${rf.tours.length}/${rf.termine}`;
+  if (cles !== dernierFantome) {
+    dernierFantome = cles;
+    let lignes = "";
+    for (let k = n - 1; k >= 0; k--) {
+      const a = r.tours[k], b = rf.tours[k];
+      const d = a && b ? b.temps - a.temps : null;
+      lignes += `<tr><td>${k + 1}</td><td>${a ? fmtTour(a.temps) : "—"}</td><td>${b ? fmtTour(b.temps) : "—"}</td><td class="${d === null ? "" : d < 0 ? "gain" : "perte"}">${d === null ? "—" : (d > 0 ? "+" : "−") + Math.abs(d).toFixed(2) + " s"}</td></tr>`;
+    }
+    $("tours-fantome").tBodies[0].innerHTML = lignes || '<tr><td colspan="4" class="vide">Aucun tour terminé.</td></tr>';
+    const m1 = r.meilleur?.temps, m2 = rf.meilleur?.temps;
+    $("resume-fantome").textContent = m1 && m2 ? `Meilleur tour : voiture 1 ${fmtTour(m1)}, fantôme ${fmtTour(m2)} (${m2 < m1 ? "fantôme plus rapide de " + (m1 - m2).toFixed(2) : "voiture 1 plus rapide de " + (m2 - m1).toFixed(2)} s).` : "Les écarts s'affichent à la fin de chaque tour.";
+  }
+}
+let dernierFantome = "";
+
 // --- Graphique de vitesse sur le tour ---
-function dessinerCourbe(v, e) {
+function dessinerCourbe(v, e, eF = null) {
   const c = $("courbe"), g = c.getContext("2d");
   const W = c.width, H = c.height, L = piste.L;
   const css = getComputedStyle(document.body);
@@ -179,14 +243,15 @@ function dessinerCourbe(v, e) {
     g.stroke();
   };
   if (e.profilMeilleur) trace(e.profilMeilleur, "#e8a30c");
-  trace(e.profilEnCours, "#2f6fdf");
+  if (eF) { g.setLineDash([5, 4]); trace(eF.profilEnCours, "#2f7df0"); g.setLineDash([]); }
+  trace(e.profilEnCours, "#d8232a");
   g.fillStyle = css.getPropertyValue("--texte-2");
   g.fillText("0", X(0), H - 4); g.fillText(`${Math.round(L)} m`, W - 44, H - 4); g.fillText("km/h", 4, 11);
 }
 
 // --- Plan du circuit ---
 let boite;
-function dessinerPlan(v) {
+function dessinerPlan(v, vf = null) {
   const c = $("plan"), g = c.getContext("2d"), W = c.width;
   g.clearRect(0, 0, W, W);
   if (!boite) {
@@ -200,6 +265,7 @@ function dessinerPlan(v) {
   g.stroke();
   const [lx, ly] = P(piste.x[0], piste.y[0]);
   g.fillStyle = "#222"; g.fillRect(lx - 4, ly - 4, 8, 8);
+  if (vf) { const [fx, fy] = P(vf.x, vf.y); g.fillStyle = "#2f7df0"; g.beginPath(); g.arc(fx, fy, 6, 0, 7); g.fill(); }
   const [vx, vy] = P(v.x, v.y);
   g.fillStyle = "#d8232a"; g.beginPath(); g.arc(vx, vy, 6, 0, 7); g.fill();
 }
@@ -242,6 +308,12 @@ function boucle(maintenant) {
   derniereImage = maintenant;
   if (course) {
     if (!enPause) course.avancer(dt);
+    if (fantome) {                                           // le fantôme suit le temps de la voiture 1 (même pas de calcul, même départ)
+      const retard = course.t - fantome.t;
+      if (retard > 0.005) fantome.avancer(Math.min(retard, 5) + 1e-6);
+      const vf = fantome.voitures[0];
+      vf.couleurGomme = GOMMES[vf.pneu].couleur;
+    }
     const v = course.voitures[0], e = course.etats[0];
     v.couleurGomme = GOMMES[v.pneu].couleur;
     const r = course.resume();
@@ -251,6 +323,7 @@ function boucle(maintenant) {
     if (r.termine && !essaiEnregistre) { essaiEnregistre = true; pages.enregistrerEssai(course); }
     if (pageActive === "course" || vue.enVR) {
       afficher(r, v, e);
+      vue.fixerFantome(fantome ? fantome.voitures[0] : null, fantome ? piste.pente(fantome.voitures[0].s) : 0);
       vue.mettreAJour(v, modeVue, piste.pente(v.s));
     } else if (maintenant - dernierPage > 200) { dernierPage = maintenant; pages.actualiser(); }
     if (son.actif) {
@@ -273,14 +346,15 @@ function boucle(maintenant) {
     } else if (maintenant - dernierAffichageLourd > 150) {
       dernierAffichageLourd = maintenant;
       afficherResultats(r, v, e);
-      dessinerCourbe(v, e); dessinerPlan(v); dessinerRadar(e, v);
+      dessinerCourbe(v, e, fantome ? fantome.etats[0] : null); dessinerPlan(v, fantome ? fantome.voitures[0] : null); dessinerRadar(e, v); afficherFantome(r, v);
     }
   }
 }
 
 function nouvelleCourse() {
-  course.changerParametres(valeursEnregistrees());
+  appliquerReglages();
   course.reinitialiser();
+  fantome?.reinitialiser();
   essaiEnregistre = false;
   dernierNbTours = -1; dernierNbJournal = -1;
   enPause = false; $("b-pause").textContent = "Pause";
@@ -351,16 +425,18 @@ async function demarrer() {
   enregistres = await reglages.chargerEnregistres(schema);       // serveur local, ou navigateur seul (version en ligne)
   const circuit = await fetch("static/circuit.json").then((r) => r.json());
   if (circuit.tunnel) piste.tunnel = circuit.tunnel;
-  reglages.initialiser(schema, enregistres, (valeurs) => { if (course) course.changerParametres(valeurs); });
+  reglages.initialiser(schema, enregistres, appliquerReglages);
   construireTuiles();
   course = new Course(piste, valeursEnregistrees(), schema);
-  pages.construire({ piste, schema, course: () => course, voiture: () => course.voitures[0], etat: () => course.etats[0], trace: () => course.traces[0] },
+  appliquerReglages();
+  pages.construire({ piste, schema, course: coursePage, voiture: () => coursePage().voitures[0], etat: () => coursePage().etats[0], trace: () => coursePage().traces[0] },
     { conteneur: zonePages, nav: $("pages-nav") });
   vue = new Vue3D($("vue3d"), piste, await chargerEnvironnement());
   afficherPage(location.hash.slice(1));
   initialiserVR();
   window.__course = course;            // pour les essais depuis la console
   window.__vue = vue;
+  window.__fantome = () => fantome;
   majFleches();
   vue.r.setAnimationLoop(boucle);      // boucle du navigateur, ou du casque pendant une séance VR
 }
