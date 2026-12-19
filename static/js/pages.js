@@ -176,7 +176,7 @@ export const PAGES = [
       "Observez la trajectoire prédite (orange) par rapport à la trajectoire souhaitée (verte) dans une épingle puis en ligne droite : où l'écart est-il le plus grand ?",
       "Raccourcissez l'horizon à 0,6 s : le pilote ne voit plus les virages venir. Allongez-le à 3 s : que se passe-t-il dans la chicane et dans l'épingle ?",
       "Montez le poids de la variation de volant à 150 : le volant devient doux mais la voiture coupe les virages. Descendez-le à 2 : le volant devient nerveux.",
-      "Page « Perturbations » : retard de 200 ms sur la « direction » seulement (« Voie touchée par le retard »), avec « Compensation du retard » sur « non » puis sur « estimée » : comparez les temps au tour et les contacts. Refaites l'essai avec « tout » : pourquoi le pilote reste-t-il en difficulté ? (le retard touche aussi le frein, que cette compensation ne traite pas). Observez sur la figure du retard estimé le temps que met l'estimation à converger.",
+      "Page « Perturbations » : retard de 200 ms sur la « direction » seulement (« Voie touchée par le retard »), avec « Compensation du retard » sur « non » puis sur « estimée » : comparez les temps au tour et les contacts. Refaites l'essai avec « tout » : le retard touche aussi le frein et l'accélérateur, compensés par la page « Vitesse ». Désactivez cette dernière compensation : que devient la conduite ? Observez sur la figure du retard estimé le temps que met l'estimation à converger.",
       "Mettez « fixée » avec un retard supposé de 40 ms alors que le vrai retard est de 100 ms : que se passe-t-il ? Et avec 100 ms ? Que dit cette expérience de la robustesse d'un modèle faux ?",
       "Réduisez les balayages de l'optimiseur à 1 : la solution est moins précise ; à partir de combien de balayages ne voit-on plus de différence ?",
     ],
@@ -258,6 +258,7 @@ export const PAGES = [
       "<b>Modèle et réalité</b> : si l'adhérence supposée dépasse l'adhérence réelle (pneus usés, piste froide, voiture plus lourde), la voiture entre trop vite dans les virages et sort de la piste. La courbe rouge doit rester au-dessus de la bleue.",
       "<b>Estimation de l'adhérence (observateur)</b> : le pilote n'a pas de capteur d'adhérence. Il compare l'accélération latérale mesurée à celle que demande le volant (v²·tan δ / L). Tant que les pneus adhèrent, le rapport vaut environ 1. Quand ils saturent, la voiture prend moins de virage que demandé (sous-virage) : le rapport baisse, et l'accélération mesurée à cet instant <i>est</i> la limite d'adhérence. Le pilote en déduit un facteur appliqué au plan de vitesse. C'est une estimation par événement : sans saturation, rien n'est appris, et la confiance revient lentement.",
       "<b>Régulateur PI</b> : accélérateur = Kp·e + ∫Ki·e dt, avec e = vitesse prévue − vitesse mesurée. Le terme proportionnel donne la rapidité ; le terme intégral annule l'<b>erreur statique</b> (résistance de l'air, pente, vent).",
+      "<b>Retard sur les pédales</b> : entre la décision et l'action du frein ou du moteur, il peut s'écouler un délai. Un pilote qui l'ignore freine trop tard, puis corrige en sens inverse : la décision oscille entre freiner et accélérer (cycle limite, comme un thermostat à hystérésis avec un capteur lent). Le pilote compensé décide d'après l'état <i>prévu</i> au moment où sa commande agira : vitesse et distance obtenues en rejouant les pédales déjà émises (prédicteur de Smith). Il estime lui-même le retard en comparant la position réelle des pédales à ses consignes.",
       "<b>Saturation et anti-emballement</b> : l'accélérateur est limité à [0, 1] ; l'intégrateur est borné pour ne pas « s'emballer » pendant une accélération maximale.",
     ],
     experiences: [
@@ -265,6 +266,8 @@ export const PAGES = [
       "Ajoutez la rafale de face dans l'essai : combien de temps le régulateur met-il à la compenser avec Ki = 0,5 ? et avec 2 ?",
       "Page « Perturbations » : ajoutez 15 % de perte d'adhérence, avec puis sans estimation (« Non » dans la section « Estimation de l'adhérence »). Comparez les contacts, et observez sur la figure la courbe estimée qui rejoint la courbe réelle.",
       "Mettez « Rapidité de la baisse » à 0,05 s : l'estimation réagit plus vite mais devient bruitée. Mettez « Retour de la confiance » à 5 s : après une saturation, le pilote reprend vite ses risques. Quel compromis observez-vous ?",
+      "Page « Perturbations » : retard de 150 ms sur toutes les voies, avec puis sans compensation du retard sur les pédales (ci-dessous) et sur la direction (page « Prédictif ») : comparez le temps au tour et les contacts. Laquelle des deux compensations compte le plus ?",
+      "Mettez la compensation des pédales sur « fixée » avec un retard supposé de 0 puis de 100 ms pour un vrai retard de 100 ms : que montre la comparaison sur l'importance du modèle ?",
       "Dans quelles portions de la piste le pilote apprend-il l'adhérence ? Pourquoi pas en ligne droite ?",
       "Montez « Adhérence utilisée » à 1,05 : la voiture est plus rapide… tant que la piste est sèche. Ajoutez 15 % de perte d'adhérence (page « Perturbations »).",
     ],
@@ -307,6 +310,12 @@ export const PAGES = [
             { cle: "adhEst", libelle: "estimée par le pilote", couleur: COULEURS.bleu },
           ] });
         },
+      },
+      {
+        id: "retard-ped", titre: "En course : retard sur les pédales estimé par le pilote", live: true, hauteur: 160,
+        aide: "60 dernières secondes. Le retard estimé doit rejoindre le retard réel imposé (page « Perturbations »). Il ne se met à jour que si les pédales ont assez bougé.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 60, ymin: 0, ymax: 300, ylabel: "ms", courbes: [{ cle: "retardPedEst", libelle: "retard estimé", couleur: COULEURS.bleu }],
+          lignesY: [{ y: X.voiture().P.pert_retard_cible === "direction" ? 0 : (X.voiture().P.pert_retard || 0), libelle: "retard réel", couleur: COULEURS.rouge }] }),
       },
       {
         id: "echelon-v", titre: "Réponse à un échelon de vitesse (essai en laboratoire)", labo: true, canvases: 2, hauteur: 200,

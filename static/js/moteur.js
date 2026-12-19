@@ -423,6 +423,65 @@ function estimerRetard(P, E, mes) {
   return E.tauEst;
 }
 
+// Retard sur les pédales : estimation et prédiction.
+// Estimation : le pilote lit la position réelle de ses pédales (capteurs de position) et connaît leur dynamique (1er ordre du frein ; retard et
+// 1er ordre du moteur). Il rejoue ses consignes d'accélérateur et de frein avec chaque retard candidat et garde le meilleur ajustement
+// (mêmes garde-fous que pour la direction : excitation suffisante, qualité d'ajustement).
+function estimerRetardPedales(P, E, mes) {
+  const mode = P.ped_retard_comp;
+  if (mode === "non") return 0;
+  if (mode === "fixée") return (P.ped_retard_val || 0) / 1000;
+  E.tauPedEst ??= 0;
+  const Hm = E.histMesPed ??= [];
+  Hm.push({ t: mes.t, g: mes.gazReel ?? 0, f: mes.frein ?? 0 });
+  while (Hm.length && Hm[0].t < mes.t - 1.6) Hm.shift();
+  E.nEstPed = (E.nEstPed || 0) + 1;
+  const C = E.histPed;
+  if (E.nEstPed % 12 !== 6 || Hm.length < 30 || !C || C.length < 10) return E.tauPedEst;
+  const h = 0.01, aG = 1 - Math.exp(-h / CONSTANTES.tauMoteur), aF = 1 - Math.exp(-h / CONSTANTES.tauFrein);
+  const emis = (t, cle) => { let m = C.length - 1; while (m > 0 && C[m].t > t) m--; return C[m][cle]; };
+  const erreurs = [];
+  for (let k = 0; k <= 30; k++) {
+    const tau = k * 0.01;
+    let g = Hm[0].g, f = Hm[0].f, err = 0, m = 1;
+    for (let t = Hm[0].t; t < mes.t && m < Hm.length; t += h) {
+      g += (emis(t - tau - CONSTANTES.retardMoteur, "gaz") - g) * aG;
+      f += (emis(t - tau, "frein") - f) * aF;
+      if (t + h >= Hm[m].t) { err += (g - Hm[m].g) ** 2 + (f - Hm[m].f) ** 2; m++; }
+    }
+    erreurs.push(err);
+  }
+  const eMin = Math.min(...erreurs), eMax = Math.max(...erreurs);
+  let energie = 0, mg = 0, mf = 0;
+  for (const q of Hm) { mg += q.g; mf += q.f; }
+  mg /= Hm.length; mf /= Hm.length;
+  for (const q of Hm) energie += (q.g - mg) ** 2 + (q.f - mf) ** 2;
+  if (eMax - eMin > 5e-3 && eMax > 3 * eMin && eMin < P.dir_retard_qualite * energie) E.tauPedEst += 0.5 * (0.01 * erreurs.indexOf(eMin) - E.tauPedEst);
+  return E.tauPedEst;
+}
+
+// Prédiction de l'état longitudinal à l'instant où la prochaine commande agira (prédicteur de Smith) : pendant le retard, les pédales sont celles
+// déjà émises. Accélération prédite = accélération mesurée + variation due au changement de pédales d'après un modèle statique (frein limité par
+// le matériel et l'adhérence, moteur limité par la puissance et la force maximale) − variation de la traînée.
+function predireLongitudinal(P, E, mes, tau) {
+  const H = E.histPed;
+  if (tau <= 0.005 || !H || !H.length) return { vp: mes.v, ds: 0 };
+  const m = mes.masse ?? CONSTANTES.masse;
+  const modele = (c, v) => {
+    const adh = 0.9 * P.mu_sup * (mes.rapportGomme ?? 1) * (G + P.appui_sup * v * v);
+    return c.gaz * Math.min(CONSTANTES.rendement * CONSTANTES.puissance / Math.max(v, 3), CONSTANTES.forceMoteurMax) / m - c.frein * Math.min(CONSTANTES.freinMax / m, adh);
+  };
+  const trainee = (v) => 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / m;
+  const enVigueur = (t) => { let k = H.length - 1; while (k > 0 && H[k].t > t - tau) k--; return H[k]; };
+  const v0 = mes.v, c0 = enVigueur(mes.t), base = mes.accLong ?? 0, dt = 0.02;
+  let v = v0, s = 0;
+  for (let t = 0; t < tau; t += dt) {
+    const a = base + modele(enVigueur(mes.t + t), v) - modele(c0, v0) - (trainee(v) - trainee(v0));
+    v = Math.max(0, v + a * dt); s += v * dt;
+  }
+  return { vp: v, ds: s };
+}
+
 export function decider(cap, mes, P, E) {
   if (mes.masse) P = { ...P, appui_sup: P.appui_sup * CONSTANTES.masse / mes.masse };      // le pilote connaît sa masse (carburant) : l'appui par kg change
   const pts = cap.points;
@@ -431,7 +490,8 @@ export function decider(cap, mes, P, E) {
   // prudence effective selon les règles de tactique (calculée par la course, lue dans mes)
   estimerAdherence(P, E, mes);
   memoriserCircuit(P, E, mes);
-  const tau = estimerRetard(P, E, mes);               // retard de la chaîne de commande, estimé ou supposé
+  const tau = estimerRetard(P, E, mes);               // retard de la chaîne de commande (direction), estimé ou supposé
+  const tauP = estimerRetardPedales(P, E, mes);        // retard sur les pédales
   const prud = mes.prudence * E.adh;                    // prudence de la course, corrigée par l'adhérence estimée
 
   // Milieu de piste et courbure estimée en chaque point
@@ -486,24 +546,28 @@ export function decider(cap, mes, P, E) {
 
   // Freinage : décélération nécessaire pour respecter le plan en chaque point devant
   const v = mes.v;
+  // Le freinage et l'accélération n'agissent qu'après le retard tauP : on décide pour l'état prévu à ce moment (vitesse vc, distance parcourue dsP)
+  const { vp: vc, ds: dsP } = predireLongitudinal(P, E, mes, tauP);
   const arretStand = stands.actif && !stands.libere;
   let besoin = 0;
-  const dispoPlan = Math.max(8, decelerationDispo(v, Math.abs(kap[0]), P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
+  const dispoPlan = Math.max(8, decelerationDispo(vc, Math.abs(kap[0]), P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
   for (let i = 1; i < N; i++) {
-    const s = pts[i].s - P.frein_anticip;
-    if (v > vperm[i] + 0.05) {
-      const b = (v * v - vperm[i] * vperm[i]) / (2 * Math.max(s, 1.5));
+    if (pts[i].s - dsP < 0.5) continue;                      // déjà dépassé à l'instant où la commande agira
+    const s = pts[i].s - dsP - P.frein_anticip;
+    if (vc > vperm[i] + 0.05) {
+      const b = (vc * vc - vperm[i] * vperm[i]) / (2 * Math.max(s, 1.5));
       if (arretStand && (butee[i] || vperm[i] < vlim[i] - 1e-6) && b < 0.6 * dispoPlan) continue;      // arrêt au stand : on roule jusqu'au dernier moment puis on freine franchement
       besoin = Math.max(besoin, b);
     }
   }
-  const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * v * v / CONSTANTES.masse;
+  const trainee = 0.5 * CONSTANTES.rho * CONSTANTES.CdA * vc * vc / CONSTANTES.masse;
   let frein = 0, gaz = 0;
-  const vref = vperm[Math.min(2, N - 1)];
-  const dispoMax = Math.max(8, decelerationDispo(v, Math.abs(kap[0]) , P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
+  let i0 = 0; while (i0 < N - 1 && pts[i0].s < dsP) i0++;
+  const vref = vperm[Math.min(i0 + 2, N - 1)];
+  const dispoMax = Math.max(8, decelerationDispo(vc, Math.abs(kap[0]) , P, 1.05, mes.tempFrein) / Math.max(P.frein_marge, 0.1));
   // Le pilote ne freine pas dès que la décélération nécessaire dépasse la traînée (freinage doux et précoce, 1 à 2 g) : il attend que la décélération
   // nécessaire atteigne celle qu'il s'autorise (agressivité) et freine alors franchement, le plus tard possible. Avant, il garde l'accélérateur.
-  const aAutorisee = decelerationDispo(v, Math.abs(kap[0]), P, pm[0], mes.tempFrein) * fAgr * fb[0];
+  const aAutorisee = decelerationDispo(vc, Math.abs(kap[0]), P, pm[0], mes.tempFrein) * fAgr * fb[0];
   // Hystérésis : une fois le freinage commencé, on le poursuit tant que la décélération nécessaire reste au moins la moitié de celle autorisée
   // (sinon la pédale oscillerait entre 0 et 1 autour du seuil).
   if (!E.freine && besoin > Math.max(trainee + 0.3, 0.9 * aAutorisee)) E.freine = true;
@@ -513,7 +577,7 @@ export function decider(cap, mes, P, E) {
     frein = Math.min(1, (besoin - trainee * 0.6) / (dispoMax * fbLoc));
     E.integrale = 0;
   } else {
-    ({ gaz, frein } = commandeVitesse(P, E, vref - v, mes.dt));
+    ({ gaz, frein } = commandeVitesse(P, E, vref - vc, mes.dt));
   }
   // Économie de carburant : si le carburant restant ne suffit pas pour finir, on lève le pied (accélérateur plafonné) au prorata du déficit
   if (P.carb_eco === "oui" && mes.carburantMarge < 0 && mes.consoTour > 0) {
@@ -548,6 +612,9 @@ export function decider(cap, mes, P, E) {
   const demLat = Math.min(1, Math.abs(v * v * Math.tan(volant) / CONSTANTES.empattement) / (P.mu_sup * E.adh * G));
   gaz *= Math.sqrt(1 - demLat * demLat);
 
+  (E.histPed ??= []).push({ t: mes.t, gaz, frein });                  // pédales émises, appliquées après le retard
+  while (E.histPed.length > 150) E.histPed.shift();
+  E.tauP = tauP;
   return { volant, gaz, frein, vref, besoin, plan: { vperm, vlim, kap }, visee: { x: pointVise[0], y: pointVise[1] }, mpc: mpcInfo };
 }
 
@@ -760,7 +827,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "retardPedEst", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -1000,7 +1067,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, t: this.t, rapportGomme: this.rapportGomme(v), masse: CONSTANTES.masse + v.carburant, carburantMarge: this.margeCarburant(v, e), consoTour: e.consoTour, tempPneu: v.tempPneu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, accLong: v.accLong, frein: v.freinReel, t: this.t, gazReel: v.gazReel, rapportGomme: this.rapportGomme(v), masse: CONSTANTES.masse + v.carburant, carburantMarge: this.margeCarburant(v, e), consoTour: e.consoTour, tempPneu: v.tempPneu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
@@ -1039,7 +1106,7 @@ export class Course {
         const e = this.etats[i];
         this.traces[i].pousser({
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
-          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, retardPedEst: (v.E.tauP ?? 0) * 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
           prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
         });
       });
