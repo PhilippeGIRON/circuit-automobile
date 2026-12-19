@@ -206,3 +206,5 @@ body[data-voiture="1"].avec-fantome .colonne-reglages fieldset { border-left: 4p
 .tableau td.gain { color: var(--ok); } .tableau td.perte { color: var(--danger); }
 
 .legende i[hidden], .legende span[hidden] { display: none; }
+.hud-meteo { color: #cfe3ff; }
+body.avec-fantome .hud-meteo { top: 6.6rem; }

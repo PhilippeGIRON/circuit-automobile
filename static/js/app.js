@@ -15,7 +15,7 @@ const fmtTemps = (t) => {
 };
 const fmtTour = (t) => (t === null || t === undefined ? "—" : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, "0")}`);
 const kmh = (v) => Math.round(v * 3.6);
-const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur" };
+const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur", inter: "Intermédiaire", pluie: "Pluie" };
 
 let piste, schema, course, fantome = null, vue, enregistres = null;     // enregistres : { course: {...}, voitures: { "1": {...} } }
 const valeursEnregistrees = () => reglages.valeursDe("1");
@@ -140,6 +140,9 @@ function afficher(r, v, e) {
   $("p-gaz").style.height = `${v.gaz * 62}px`;
   $("p-frein").style.height = `${v.frein * 62}px`;
   $("h-volant").setAttribute("transform", `rotate(${(v.delta * 10 * 180 / Math.PI).toFixed(1)})`);
+  const mt = $("h-meteo"), plu = r.meteo.intensite > 0.05 || r.meteo.eau > 0.02;
+  mt.hidden = !plu;
+  if (plu) mt.textContent = `${r.meteo.intensite > 0.05 ? `Pluie ${r.meteo.intensite.toFixed(0)} mm/h · ` : "Piste humide · "}eau ${r.meteo.eau.toFixed(1).replace(".", ",")} mm · adhérence ×${r.meteo.facteur.toFixed(2).replace(".", ",")}`;
   $("h-tour").textContent = r.suivi ? "Tour de suivi" : `Tour ${r.tourCourant} / ${r.nbTours}`;
   $("h-temps").textContent = fmtTemps(r.tempsTour);
   const dernier = r.tours[r.tours.length - 1];
@@ -326,6 +329,7 @@ function boucle(maintenant) {
     if (r.termine && !essaiEnregistre) { essaiEnregistre = true; pages.enregistrerEssai(course); }
     if (pageActive === "course" || vue.enVR) {
       afficher(r, v, e);
+      vue.fixerMeteo(r.meteo, v, course.t);
       vue.fixerCommissaire(course.commissaire, course.commissaire ? piste.pente(course.commissaire.s) : 0, course.t);
       vue.fixerFantome(fantome ? fantome.voitures[0] : null, fantome ? piste.pente(fantome.voitures[0].s) : 0);
       vue.mettreAJour(v, modeVue, piste.pente(v.s));

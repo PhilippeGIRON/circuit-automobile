@@ -37,7 +37,62 @@ export const GOMMES = {
   tendre: { mu: 1.84, usure: 1 / 860, tOpt: 92, couleur: "#e8262d" },
   moyen: { mu: 1.8, usure: 1 / 1330, tOpt: 100, couleur: "#f2c200" },
   dur: { mu: 1.76, usure: 1 / 1870, tOpt: 108, couleur: "#e9e9e9" },
+  // Gommes de pluie (météo, 19/12/2026) : sculptées, donc moins adhérentes que les slicks sur piste sèche (moins de gomme au sol, pains qui bougent),
+  // elles chauffent peu et s'usent très vite sans eau (la gomme grille). Leur intérêt est ailleurs : voir `Voiture.adherenceEau`.
+  inter: { mu: 1.45, usure: 1 / 1330, tOpt: 55, couleur: "#3cb44b", humide: true, usureSec: 3 },
+  pluie: { mu: 1.25, usure: 1 / 1500, tOpt: 45, couleur: "#1e88e5", humide: true, usureSec: 6 },
 };
+// Adhérence sur piste mouillée. Une pellicule d'eau de hauteur h (mm) sépare la gomme du sol ; les rainures évacuent l'eau.
+//  - adhérence résiduelle : 1/(1 + (h/hc)^n) (hc : hauteur d'eau qui divise l'adhérence par deux ; un slick n'a aucune rainure : hc = 0,5 mm ;
+//    une intermédiaire évacue ~4 mm, une pluie ~9 mm) ;
+//  - aquaplanage : au-dessus d'une vitesse critique vaq = vref/√h (m/s) la gomme flotte : facteur 1/(1 + (v/vaq)^4).
+export const EAU_GOMMES = {
+  slick: { hc: 0.5, n: 1.3, vref: 50 }, inter: { hc: 4, n: 1.5, vref: 80 }, pluie: { hc: 9, n: 1.5, vref: 100 },
+};
+export const typeEau = (g) => (g === "inter" ? "inter" : g === "pluie" ? "pluie" : "slick");
+
+// Météo : pellicule d'eau sur la piste, par cases de 10 m le long de l'axe. La pluie ajoute de l'eau (sauf dans le tunnel), la pente et les caniveaux
+// l'évacuent (débit ∝ h^1,5), le soleil et le vent l'évaporent ; les voitures en chassent un peu à chaque passage (la trajectoire sèche en premier).
+// `meteo_vitesse` accélère toute cette dynamique (pour voir la piste sécher en quelques tours).
+export class Meteo {
+  constructor(piste, P) {
+    this.piste = piste; this.P = P; this.dc = 10; this.n = Math.ceil(piste.L / this.dc);
+    this.h = new Float64Array(this.n); this.tun = new Uint8Array(this.n);
+    const T = piste.tunnel;
+    for (let i = 0; i < this.n; i++) { const s = (i + 0.5) * this.dc; this.tun[i] = T && s >= T.debut && s <= T.fin ? 1 : 0; }
+    this.reinitialiser();
+  }
+  reinitialiser() {
+    this.tM = 0; this.acc = 0; this.I = 0;
+    for (let i = 0; i < this.n; i++) this.h[i] = (this.P.eau_depart || 0) * (this.tun[i] ? 0.3 : 1);
+    this.I = this.cible(0);
+  }
+  cible(tM) {
+    const P = this.P, I0 = P.pluie_intensite || 0;
+    return I0 > 0 && tM >= (P.pluie_debut || 0) && (!(P.pluie_duree > 0) || tM < (P.pluie_debut || 0) + P.pluie_duree) ? I0 : 0;
+  }
+  pas(dt) {
+    this.acc += dt;
+    if (this.acc < 0.1) return;
+    const d = this.acc * Math.max(1, this.P.meteo_vitesse || 1); this.acc = 0;
+    this.tM += d;
+    this.I += (this.cible(this.tM) - this.I) * (1 - Math.exp(-d / 60));          // l'intensité monte et retombe en une minute environ
+    const ke = 1.5e-4 * ((this.P.pert_temp_piste ?? 35) / 35), kd = 1.2e-3;      // mm/s
+    for (let i = 0; i < this.n; i++) {
+      const h = this.h[i];
+      const apport = this.tun[i] ? 0 : this.I / 3600;
+      this.h[i] = Math.max(0, h + (apport - kd * Math.pow(h, 1.5) - (h > 0 ? ke * (this.tun[i] ? 0.4 : 1) : 0)) * d);
+    }
+  }
+  case(s) { return Math.floor((((s % this.piste.L) + this.piste.L) % this.piste.L) / this.dc) % this.n; }
+  eauA(s) { return this.h[this.case(s)]; }
+  eauDevant(s, dist) { let m = 0; for (let k = 0; k * this.dc <= dist; k++) m = Math.max(m, this.h[this.case(s + k * this.dc)]); return m; }
+  pluieA(s) { return this.tun[this.case(s)] ? 0 : this.I; }
+  passage(v) {                                                                    // les pneus chassent une partie de l'eau de la case traversée
+    const c = this.case(v.s);
+    if (c !== v.caseMeteo) { v.caseMeteo = c; this.h[c] *= 0.96; }
+  }
+}
 export const KMH = 1 / 3.6;
 
 export function parametresParDefaut(schema) {
@@ -636,7 +691,7 @@ export class Voiture {
     this.P = { ...params };
     this.bruit = { graine: 12345 + id };
     this.E = { integrale: 0 };
-    this.milieu = { adh: 1, vent: 0, couple: 0 };       // conditions imposées par la course (perturbations)
+    this.milieu = { adh: 1, vent: 0, couple: 0, eau: 0, pluie: 0 };       // conditions imposées par la course (perturbations)
     this.reinitialiser();
   }
 
@@ -664,6 +719,13 @@ export class Voiture {
 
   // Adhérence relative des pneus selon l'usure (1 = neufs)
   // Efficacité des freins selon l'usure (garnitures et disques amincis : moins de force de freinage). Connue du pilote comme la loi d'usure des pneus.
+  // Adhérence due à l'eau (1 : piste sèche), voir EAU_GOMMES ; v : vitesse (m/s), h : hauteur d'eau (mm), g : gomme.
+  static adherenceEau(h, v, g) {
+    if (!(h > 0.005)) return 1;
+    const e = EAU_GOMMES[typeEau(g)];
+    const vaq = e.vref / Math.sqrt(Math.max(h, 0.1));
+    return Math.max(0.12, 1 / (1 + Math.pow(h / e.hc, e.n)) / (1 + Math.pow(Math.max(v, 0) / vaq, 4)));
+  }
   static efficaciteFrein(w) { return 1 - 0.4 * w; }
   // Adhérence selon la température de la gomme : cloche autour de la température idéale de la gomme (plus large côté froid que côté chaud).
   static adherenceTemperature(T, gomme) {
@@ -692,7 +754,8 @@ export class Voiture {
     const N = m * G * Math.cos(Math.atan(pente)) + appui;
     this.grip = Voiture.adherenceUsure(this.usurePneu);
     this.gripTotal = this.grip * this.milieu.adh;
-    const muB = GOMMES[this.pneu].mu * this.gripTotal;
+    this.facteurEau = Voiture.adherenceEau(this.milieu.eau, v, this.pneu);
+    const muB = GOMMES[this.pneu].mu * this.gripTotal * this.facteurEau;
 
     // Charges verticales par roue (0 avant gauche, 1 avant droite, 2 arrière gauche, 3 arrière droite ; y > 0 à droite) : poids, appui aérodynamique
     // réparti, transfert longitudinal (accélération du pas précédent) puis transfert latéral. Le transfert latéral m·a·h/voie suit l'accélération
@@ -808,14 +871,17 @@ export class Voiture {
     // Usure des pneus (sollicitation par rapport à l'adhérence de gommes neuves)
     const F0 = GOMMES[this.pneu].mu * N;
     const usage = Math.hypot(Flat / F0, Math.min(Math.abs(Fdrive - Fbrake), FlongMax) / F0);
-    this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * usage * usage * Voiture.surusure(this.tempPneu, this.pneu) * dt);
+    const sec = GOMMES[this.pneu].humide ? 1 + GOMMES[this.pneu].usureSec * (1 - Math.min(1, this.milieu.eau / 0.5)) : 1;           // une gomme de pluie sur le sec grille
+    this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * sec * usage * usage * Voiture.surusure(this.tempPneu, this.pneu) * dt);
     // Température des pneus : la puissance dissipée par le glissement (force latérale × vitesse de glissement, force longitudinale × glissement
     // longitudinal estimé à 4 %) et par le roulement chauffe la gomme ; l'air et la piste la refroidissent (d'autant plus que la voiture va vite).
-    const Tpiste = P.pert_temp_piste ?? 35;
+    const mouille = Math.min(1, this.milieu.eau / 0.5);
+    const Tpiste = (P.pert_temp_piste ?? 35) - ((P.pert_temp_piste ?? 35) - 15) * mouille;      // l'eau de pluie (15 °C) refroidit la gomme
+    const refroid = 1 + 0.8 * Math.min(1, this.milieu.eau);
     for (let w = 0; w < 4; w++) {                           // chaque pneu a sa température (un quart de la capacité et du refroidissement)
       const Pglis = Math.abs(this.Fyw[w]) * v * Math.abs(Math.sin(alw[w])) + C.glissementLong * Math.abs(Fx[w]) * v;
       const Proul = C.roulement * m * G / 4 * v;
-      this.tempRoues[w] += ((C.pneuPartGlissement * Pglis + C.pneuPartRoulement * Proul) - (C.pneuH0 + C.pneuH1 * v) / 4 * (this.tempRoues[w] - Tpiste)) / (C.pneuCth / 4) * dt;
+      this.tempRoues[w] += ((C.pneuPartGlissement * Pglis + C.pneuPartRoulement * Proul) - refroid * (C.pneuH0 + C.pneuH1 * v) / 4 * (this.tempRoues[w] - Tpiste)) / (C.pneuCth / 4) * dt;
     }
     this.tempPneu = (this.tempRoues[0] + this.tempRoues[1] + this.tempRoues[2] + this.tempRoues[3]) / 4;
     // Carburant : débit proportionnel à la puissance mécanique fournie (rendement thermique), borné par le débit maximal autorisé
@@ -868,7 +934,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "retardPedEst", "tAG", "tAD", "tRG", "tRD", "fzAG", "fzAD", "fzRG", "fzRD", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "retardPedEst", "tAG", "tAD", "tRG", "tRD", "fzAG", "fzAD", "fzRG", "fzRD", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime", "eau", "gripEau", "pluie"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -1055,6 +1121,7 @@ export class Course {
     this.voitures = [new Voiture(piste, this.params, 1)];
     this.pit = piste.voieStands ? piste.voieStands() : null;     // voie des stands (piste à part, mêmes abscisses), ou null
     this.commissaire = null;
+    this.meteo = new Meteo(piste, this.params);
     this.traces = this.voitures.map(() => new Trace());
     this.reinitialiser();
   }
@@ -1064,7 +1131,7 @@ export class Course {
     const g = Math.round(this.params.pert_graine || 1);
     this.lents = { rafales: new Lent(7001 + g * 31, 3), adhesion: new Lent(8009 + g * 37, Math.max(1, this.params.pert_adh_periode || 10)), couple: new Lent(9001 + g * 41, 0.4) };
     this.tTrace = 0;
-    this.milieu = { adh: 1, vent: 0, couple: 0 };
+    this.milieu = { adh: 1, vent: 0, couple: 0, eau: 0, pluie: 0 };
   }
   // Mise à jour des conditions à chaque pas ; la zone glissante dépend de la position de chaque voiture
   majMilieu(v) {
@@ -1076,6 +1143,8 @@ export class Course {
       const d = (((v.s - P.pert_zone_s) % L) + L) % L;
       if (d < P.pert_zone_long) m.adh *= 1 - P.pert_zone_perte / 100 * Math.min(1, d / 6, (P.pert_zone_long - d) / 6 + 0.001);
     }
+    this.meteo.passage(v);
+    m.eau = this.meteo.eauA(v.s); m.pluie = this.meteo.pluieA(v.s);
     m.vent = (P.pert_vent || 0) + (P.pert_rafales || 0) * this.lents.rafales.x;
     // équivalent en rad/s² d'un angle de « pert_couple » degrés avec la raideur par défaut (420)
     m.couple = (P.pert_couple || 0) * Math.PI / 180 * 420 * Math.max(-3, Math.min(3, this.lents.couple.x));
@@ -1093,6 +1162,7 @@ export class Course {
     this.voitures.forEach((v) => { v.piste = this.piste; v.P = { ...this.params }; v.reinitialiser(); });
     this.etats = this.voitures.map((v) => this.etatInitial(v));
     this.initialiserMilieu();
+    this.meteo = new Meteo(this.piste, this.params);
     this.traces.forEach((tr) => tr.vider());
   }
 
@@ -1125,7 +1195,7 @@ export class Course {
   // Adhérence de la gomme que connaît le pilote, par rapport à la gomme moyenne neuve à sa température idéale : composition, et température
   // des pneus si le pilote la lit (capteurs infrarouges) et connaît la fenêtre de la gomme.
   rapportGomme(v) {
-    return GOMMES[v.pneu].mu / GOMMES.moyen.mu * (v.P.pneu_temp_pilote === "non" ? 1 : (v.gripTempLim ?? Voiture.adherenceTemperature(v.tempPneu, v.pneu)));
+    return GOMMES[v.pneu].mu / GOMMES.moyen.mu * (v.P.pneu_temp_pilote === "non" ? 1 : (v.gripTempLim ?? Voiture.adherenceTemperature(v.tempPneu, v.pneu))) * Voiture.adherenceEau(v.eauVue || 0, v.v, v.pneu);
   }
 
   prudenceEffective(v, e) {
@@ -1138,11 +1208,24 @@ export class Course {
     return p;
   }
 
+  // Gomme que le pilote voudrait monter d'après l'eau qu'il mesure (moyenne sur ~15 s), avec hystérésis : égale à la gomme actuelle s'il n'y a rien à changer.
+  cibleMeteo(v, e) {
+    const P = v.P, h = e.eauMoy || 0, cur = v.pneu, humide = !!GOMMES[cur].humide;
+    const choix = () => (P.meteo_pneu_pluie === "auto" ? (h > (cur === "pluie" ? 1.2 : 2.5) ? "pluie" : "inter") : P.meteo_pneu_pluie);
+    if (!humide) return h > P.meteo_seuil_inter ? choix() : cur;
+    if (h < P.meteo_seuil_sec) return P.meteo_pneu_sec;
+    return P.meteo_pneu_pluie === "auto" ? choix() : cur;
+  }
+
   evaluerRegles(v, e) {
     const P = v.P;
     if (e.arretDemande || e.arretPhase !== "aucune") return;
     const restants = this.nbTours - e.tourCourant + 1;     // tours à courir, tour courant compris
     if (restants < 2) return;                              // pas d'arrêt dans le dernier tour
+    if (P.meteo_arret === "oui" && !this.suivi && this.t - (e.tArretMeteo ?? -1e9) > 120) {      // changement de gommes selon la météo
+      const c = this.cibleMeteo(v, e);
+      if (c !== v.pneu) { e.tArretMeteo = this.t; this.demanderArret(e, `météo : eau ${(e.eauMoy ?? 0).toFixed(1)} mm, passage aux ${GOMMES[c].humide ? (c === "inter" ? "intermédiaires" : "pneus de pluie") : "slicks"}`); return; }
+    }
     if (v.usurePneu * 100 >= P.arret_usure) this.demanderArret(e, `usure des pneus ${Math.round(v.usurePneu * 100)} % ≥ ${P.arret_usure} %`);
     else if (P.arret_tour > 0 && e.tourCourant === P.arret_tour) this.demanderArret(e, `arrêt programmé au tour ${P.arret_tour}`);
   }
@@ -1182,6 +1265,7 @@ export class Course {
     this.t += DT;
     for (const k of ["rafales", "adhesion", "couple"]) this.lents[k].pas(DT);
     this.commissaire?.pas(DT);
+    this.meteo.pas(DT);
     this.voitures.forEach((v, i) => {
       const e = this.etats[i];
       const L = this.piste.L;
@@ -1190,6 +1274,11 @@ export class Course {
       e.resteAvantPilote -= DT;
       if (e.resteAvantPilote <= 0) {
         e.resteAvantPilote += PERIODE_PILOTE;
+        // Météo vue par le pilote (réglage « Le pilote voit la pluie ») : pellicule d'eau sous la voiture et jusqu'à 150 m devant (flaques, ruissellement)
+        const voit = v.P.pluie_pilote !== "non";
+        v.eauVue = voit ? Math.max(v.milieu.eau, this.meteo.eauDevant(v.s, 150)) : 0;
+        if (e.eauMoy === undefined) e.eauMoy = voit ? v.milieu.eau : 0;
+        if (!this.meteo.tun[this.meteo.case(v.s)]) e.eauMoy = (e.eauMoy ?? 0) + ((voit ? v.milieu.eau : 0) - (e.eauMoy ?? 0)) * (1 - Math.exp(-PERIODE_PILOTE / 15));      // (le tunnel, à l'abri, ne compte pas : le pilote connaît la carte)
         this.evaluerRegles(v, e);
         const prud = this.prudenceEffective(v, e);
         e.prudence = prud;
@@ -1246,7 +1335,7 @@ export class Course {
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
           accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, retardPedEst: (v.E.tauP ?? 0) * 1000,
           tAG: v.tempRoues[0], tAD: v.tempRoues[1], tRG: v.tempRoues[2], tRD: v.tempRoues[3], fzAG: (v.Fzw?.[0] ?? 0) / 1000, fzAD: (v.Fzw?.[1] ?? 0) / 1000, fzRG: (v.Fzw?.[2] ?? 0) / 1000, fzRD: (v.Fzw?.[3] ?? 0) / 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
-          prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
+          prudence: e.prudence, vent: v.milieu.vent, regime: v.regime, eau: v.milieu.eau, gripEau: v.facteurEau ?? 1, pluie: v.milieu.pluie,
         });
       });
     }
@@ -1277,7 +1366,8 @@ export class Course {
       if (e.arretChrono >= v.P.arret_duree && (!e.arretManuel || e.liberer)) {
         e.arretManuel = false; e.liberer = false;
         const avant = v.pneu, usure = v.usurePneu;
-        v.pneu = v.P.pneu_arret; v.usurePneu = 0; v.tempPneu = v.P.pneu_temp_depart ?? 80; v.tempRoues = [v.tempPneu, v.tempPneu, v.tempPneu, v.tempPneu];          // pneus neufs sortis des couvertures chauffantes
+        const cible = v.P.meteo_arret === "oui" ? this.cibleMeteo(v, e) : v.pneu;
+        v.pneu = v.P.meteo_arret !== "oui" ? v.P.pneu_arret : cible !== v.pneu ? cible : GOMMES[v.pneu].humide ? v.pneu : v.P.pneu_arret; v.usurePneu = 0; v.tempPneu = v.P.pneu_temp_depart ?? 80; v.tempRoues = [v.tempPneu, v.tempPneu, v.tempPneu, v.tempPneu];          // pneus neufs sortis des couvertures chauffantes
         e.arrets.push({ tour: e.tourCourant, t: this.t, avant, usure, apres: v.pneu, motif: e.arretMotif });
         e.journal.push({ t: this.t, texte: `Pneus changés : ${avant} (${Math.round(usure * 100)} %) → ${v.pneu}` });
         e.arretPhase = "sortie"; e.arretDemande = false; e.sortieDepuis = this.t;
@@ -1330,6 +1420,7 @@ export class Course {
     const fini = T.filter((x) => !x.depart || true);
     const meilleur = e.meilleur;
     return {
+      meteo: { intensite: this.meteo.I, eau: v.milieu.eau, facteur: v.facteurEau ?? 1 },
       t: this.t, suivi: this.suivi, tCourse: this.tCourse, termine: this.termine, tourCourant: Math.min(e.tourCourant, this.nbTours), nbTours: this.nbTours,
       tempsTour: this.t - e.debutTour, vmax: e.vmax, vmoy: this.t > this.tCourse ? e.distTotale / (this.t - this.tCourse) : 0, distTotale: e.distTotale,
       usurePneu: v.usurePneu, usureFrein: v.usureFrein, tempFrein: v.tempFrein, tempPneu: v.tempPneu, carburant: v.carburant, pneu: v.pneu, contacts: v.contacts, remises: v.remises,

@@ -11,7 +11,7 @@ import {
 const css = (n) => getComputedStyle(document.body).getPropertyValue(n).trim();
 const fr = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d).replace(".", ",") : "—");
 const DEG = 180 / Math.PI;
-const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur" };
+const NOM_GOMME = { tendre: "Tendre", moyen: "Moyen", dur: "Dur", inter: "Intermédiaire", pluie: "Pluie" };
 const P = () => reglages.lireEffectives();
 
 // Appui aérodynamique réel (m/s² par (m/s)²) : le pilote en suppose une valeur (réglage), la voiture a celle-ci
@@ -628,6 +628,97 @@ export const PAGES = [
           el.innerHTML = a.length
             ? `<table class="tableau"><thead><tr><th>Tour</th><th>Motif</th><th>Avant</th><th>Après</th></tr></thead><tbody>${a.map((r) => `<tr><td>${r.tour}</td><td style="text-align:left">${r.motif}</td><td>${NOM_GOMME[r.avant]} ${Math.round(r.usure * 100)} %</td><td>${NOM_GOMME[r.apres]}</td></tr>`).join("")}</tbody></table>`
             : '<p class="vide">Aucun arrêt pour l\'instant.</p>';
+        },
+      },
+    ],
+  },
+
+  // ---------------------------------------------------------------------------------------------------------- météo
+  {
+    id: "meteo", titre: "Météo : pluie et pneus intermédiaires", court: "Météo", sections: ["meteo"],
+    resume: "L'eau change tout : une pellicule de quelques dixièmes de millimètre fait perdre aux slicks la moitié de leur adhérence. Les rainures des pneus intermédiaires et de pluie évacuent l'eau, au prix d'une adhérence moindre sur le sec. Choisir la gomme, c'est lire la météo.",
+    notions: [
+      "<b>Pellicule d'eau</b> : la pluie dépose h (mm) d'eau sur la piste, qui s'évacue (pente, caniveaux : débit ∝ h<sup>1,5</sup>) et s'évapore. L'équilibre dépend de l'intensité : environ 0,6 mm à 2 mm/h, 1,8 mm à 8 mm/h, 4,6 mm à 20 mm/h. Le tunnel, à l'abri, ne reçoit pas de pluie : il sèche en premier.",
+      "<b>Adhérence sur l'eau</b> : elle chute comme 1/(1 + (h/h<sub>c</sub>)<sup>n</sup>), où h<sub>c</sub> est la hauteur d'eau qui la divise par deux : 0,5 mm pour un slick (pas de rainure), 4 mm pour une intermédiaire, 9 mm pour un pneu de pluie.",
+      "<b>Aquaplanage</b> : au-delà de la vitesse critique v<sub>aq</sub> = v<sub>réf</sub>/√h, la gomme flotte sur l'eau (facteur supplémentaire 1/(1 + (v/v<sub>aq</sub>)<sup>4</sup>)). Plus il y a d'eau, plus la vitesse critique baisse.",
+      "<b>Prix des rainures</b> : sur piste sèche, les gommes de pluie adhèrent moins (1,45 g pour l'intermédiaire, 1,25 g pour la pluie, contre 1,80 g pour le moyen) et, sans eau pour les refroidir, elles surchauffent et grillent (usure ×4 et ×7).",
+      "<b>Eau et température</b> : l'eau de pluie (15 °C) refroidit les pneus : leur fenêtre idéale est plus basse (intermédiaire 55 °C, pluie 45 °C).",
+      "<b>Le pilote</b> : s'il « voit » la pluie, il mesure l'eau sous la voiture et sur les 150 m devant et réduit sa prudence en conséquence ; il s'arrête changer de pneus quand la moyenne de l'eau franchit un seuil (avec hystérésis). Sinon il ne découvre la perte d'adhérence que par l'estimation d'adhérence, en glissant.",
+      "<b>Accélération de la météo</b> : une piste met une demi-heure à sécher ; l'accélération ×10 la fait sécher en 3 minutes de course.",
+    ],
+    experiences: [
+      "Pluie 8 mm/h dès le début, départ sur pneus moyens, avec puis sans changement de pneus selon la météo : combien de temps perd-on ? Combien de contacts ?",
+      "Eau au départ 1 mm sur pneus moyens, puis intermédiaires, puis pluie : quelle gomme est la plus rapide à 1 mm ? à 3 mm ? Comparez avec la figure « Adhérence selon l'eau ».",
+      "Désactivez « Le pilote voit la pluie et l'eau » : que devient la prudence au début de l'averse ? Regardez la courbe estimée par le pilote sur la page Vitesse.",
+      "Averse de 90 s avec accélération ×10 puis piste qui sèche : à quel moment le pilote repasse-t-il aux slicks ? Ses intermédiaires ont-elles souffert ?",
+      "Observez le tunnel sur la figure de l'eau le long du tour : pourquoi la piste y est-elle plus sèche ? Que change-t-il à la sortie, à 200 km/h ?",
+      "Départ sur intermédiaires sur piste sèche : quelle usure après 3 tours ?",
+    ],
+    figures: [
+      {
+        id: "gripEau", titre: "Adhérence selon la hauteur d'eau", labo: true,
+        aide: "Adhérence de chaque gomme neuve (g) selon la hauteur d'eau, à 110 km/h. Les slicks s'effondrent dès 0,3 à 0,5 mm ; l'intermédiaire domine entre ~0,2 et ~2 mm ; au-delà, la gomme de pluie.",
+        dessiner: ([c]) => {
+          const h = []; for (let x = 0; x <= 8.001; x += 0.1) h.push(x);
+          const mk = (g, v) => h.map((x) => GOMMES[g].mu * Voiture.adherenceEau(x, v, g));
+          tracer(c, { series: [
+            { x: h, y: mk("moyen", 30), couleur: "#d9a400", libelle: "slick (moyen)" },
+            { x: h, y: mk("inter", 30), couleur: GOMMES.inter.couleur, libelle: "intermédiaire" },
+            { x: h, y: mk("pluie", 30), couleur: GOMMES.pluie.couleur, libelle: "pluie" },
+          ], xlabel: "hauteur d'eau (mm)", ylabel: "adhérence (g)", ymin: 0, ymax: 2 });
+          return "À 0 mm : moyen 1,80 g, intermédiaire 1,45 g, pluie 1,25 g. À 1 mm : moyen " + fr(1.8 * Voiture.adherenceEau(1, 30, "moyen"), 2) + " g, intermédiaire " + fr(1.45 * Voiture.adherenceEau(1, 30, "inter"), 2) + " g, pluie " + fr(1.25 * Voiture.adherenceEau(1, 30, "pluie"), 2) + " g.";
+        },
+      },
+      {
+        id: "aqua", titre: "Aquaplanage : vitesse critique", labo: true,
+        aide: "Vitesse au-delà de laquelle la gomme perd en plus son adhérence en flottant (facteur 1/(1 + (v/vaq)⁴), 0,5 à vaq), selon la hauteur d'eau.",
+        dessiner: ([c]) => {
+          const h = []; for (let x = 0.2; x <= 8.001; x += 0.1) h.push(x);
+          const mk = (g) => h.map((x) => (({ slick: 50, inter: 80, pluie: 100 })[g] / Math.sqrt(x)) * 3.6);
+          tracer(c, { series: [
+            { x: h, y: mk("slick"), couleur: "#d9a400", libelle: "slick" },
+            { x: h, y: mk("inter"), couleur: GOMMES.inter.couleur, libelle: "intermédiaire" },
+            { x: h, y: mk("pluie"), couleur: GOMMES.pluie.couleur, libelle: "pluie" },
+          ], xlabel: "hauteur d'eau (mm)", ylabel: "vitesse critique (km/h)", ymin: 0, ymax: 400 });
+          return "Avec 3 mm d'eau, un slick flotte dès 104 km/h, une pluie à 208 km/h : les lignes droites du port restent dangereuses.";
+        },
+      },
+      {
+        id: "pluieTemps", titre: "Pluie et pellicule d'eau dans le temps", labo: true,
+        aide: "Hauteur d'eau sur une case de piste à l'air libre selon le temps (réglages de pluie ci-contre, accélération comprise : le temps est celui de la course). Lissage de l'intensité sur une minute météo.",
+        dessiner: ([c], { p }) => {
+          const vit = Math.max(1, p.meteo_vitesse || 1), tFin = Math.max(600, ((p.pluie_debut || 0) + (p.pluie_duree > 0 ? p.pluie_duree : 600) + 1800)) / vit;
+          const t = [], h = [], I = []; let hh = p.eau_depart || 0, ii = 0;
+          const dt = tFin / 400, dm = dt * vit;
+          for (let k = 0; k <= 400; k++) {
+            const tm = k * dm, cible = p.pluie_intensite > 0 && tm >= p.pluie_debut && (!(p.pluie_duree > 0) || tm < p.pluie_debut + p.pluie_duree) ? p.pluie_intensite : 0;
+            t.push(k * dt); h.push(hh); I.push(ii);
+            ii += (cible - ii) * (1 - Math.exp(-dm / 60));
+            hh = Math.max(0, hh + (ii / 3600 - 1.2e-3 * Math.pow(hh, 1.5) - (hh > 0 ? 1.5e-4 * ((p.pert_temp_piste ?? 35) / 35) : 0)) * dm);
+          }
+          tracer(c, { series: [{ x: t, y: h, couleur: COULEURS.bleu, libelle: "eau (mm)" }, { x: t, y: I.map((x) => x / 10), couleur: COULEURS.gris, libelle: "pluie (÷10 : mm/h)", tirets: true }],
+            xlabel: "temps de course (s)", ylabel: "mm", ymin: 0,
+            lignesY: [{ y: p.meteo_seuil_inter, libelle: "seuil pluie", couleur: COULEURS.orange }, { y: p.meteo_seuil_sec, libelle: "seuil sec", couleur: COULEURS.vert }] });
+          return p.pluie_intensite > 0 ? `Pluie de ${fr(p.pluie_intensite, 0)} mm/h : eau d'équilibre ≈ ${fr(Math.pow(p.pluie_intensite / 3600 / 1.2e-3, 2 / 3), 1)} mm.` : "Temps sec : réglez « Intensité de la pluie » pour voir l'averse.";
+        },
+      },
+      {
+        id: "eauPiste", titre: "En course : eau le long du tour", live: true, hauteur: 190,
+        aide: "Hauteur d'eau en chaque point du tour (cases de 10 m). Le tunnel (gris) est à l'abri ; la trajectoire sèche plus vite, car les pneus chassent l'eau à chaque passage. Trait vertical : la voiture.",
+        dessiner: ([c], { X }) => {
+          const m = X.course().meteo, x = [], y = [];
+          for (let i = 0; i < m.n; i++) { x.push((i + 0.5) * m.dc); y.push(m.h[i]); }
+          const T = X.piste.tunnel;
+          tracer(c, { series: [{ x, y, couleur: COULEURS.bleu, libelle: "eau (mm)" }], xmin: 0, xmax: X.piste.L, ymin: 0, ymax: Math.max(1, ...y) * 1.1, xlabel: "abscisse (m)", ylabel: "mm",
+            bandes: T ? [{ x0: T.debut, x1: T.fin }] : undefined, lignesX: [{ x: X.voiture().s, libelle: "voiture", couleur: COULEURS.rouge }] });
+        },
+      },
+      {
+        id: "eauTemps", titre: "En course : eau sous la voiture et adhérence due à l'eau", live: true, canvases: 2, hauteur: 170,
+        aide: "60 dernières secondes. En haut : hauteur d'eau sous la voiture (le tunnel est sec). En bas : facteur d'adhérence dû à l'eau (1 : piste sèche), vitesse comprise : l'aquaplanage fait chuter la courbe sur les lignes droites.",
+        dessiner: ([c1, c2], { X }) => {
+          oscillo(c1, X.trace(), { duree: 60, ylabel: "mm", ymin: 0, courbes: [{ cle: "eau", libelle: "eau sous la voiture", couleur: COULEURS.bleu }] });
+          oscillo(c2, X.trace(), { duree: 60, ylabel: "facteur", ymin: 0, ymax: 1.05, courbes: [{ cle: "gripEau", libelle: "adhérence due à l'eau", couleur: COULEURS.vert }, { cle: "adhEst", libelle: "estimée par le pilote", couleur: COULEURS.orange }] });
         },
       },
     ],

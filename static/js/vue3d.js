@@ -97,6 +97,8 @@ export class Vue3D {
     this.construireVoiture();
     this.construireFantome();
     this.construireCommissaire();
+    this.construirePluie();
+    this.meteoR = 0; this.meteoW = 0;
     this.redimensionner();
     window.addEventListener("resize", () => this.redimensionner());
   }
@@ -158,6 +160,7 @@ export class Vue3D {
     const route = new THREE.Mesh(bande(-1, 1, 0, () => blanc, { echelleV: 6 }),
       new THREE.MeshLambertMaterial({ map: toileAsphalte(), vertexColors: true, side: THREE.DoubleSide }));
     route.material.map.repeat.set(2, 1);
+    this.matChaussee = route.material;
     this.scene.add(route);
 
     // Bords blancs, larges bandes de vibreurs rouges et blancs (1,6 m, jusqu'à la glissière, blocs de 3 m comme sur les photos)
@@ -949,6 +952,42 @@ export class Vue3D {
   sortirVR() { this.r.xr.getSession()?.end(); }
 
   // Place la caméra et la voiture selon l'état de la voiture ; mode : "cockpit" ou "poursuite"
+  // Pluie : traits qui tombent autour de la voiture (positions fixes dans le monde : la voiture les traverse), inclinés par la vitesse.
+  construirePluie() {
+    const N = 1600;
+    this.pluieN = N;
+    this.pluieGraines = new Float32Array(N * 3);
+    for (let i = 0; i < N * 3; i++) this.pluieGraines[i] = Math.random();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 6), 3));
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xd5deea, transparent: true, opacity: 0.55, depthWrite: false }));
+    l.frustumCulled = false; l.visible = false;
+    this.pluie3d = l;
+    this.scene.add(l);
+  }
+  // Météo à l'écran : m = { intensite (mm/h), eau (mm sous la voiture) } ; v : voiture ; t : temps de simulation. Ciel gris, brouillard, route sombre, pluie.
+  fixerMeteo(m, v, t) {
+    const cible = m ? Math.min(1, m.intensite / 12) : 0, eau = m ? Math.min(1, m.eau / 0.6) : 0;
+    this.meteoR += (cible - this.meteoR) * 0.05; this.meteoW += (eau - this.meteoW) * 0.1;
+    const r = this.meteoR, w = this.meteoW;
+    if (!this.cielNormal) { this.cielNormal = this.scene.background; this.cielPluie = new THREE.Color(0x9aa5b0); }
+    this.scene.background = r > 0.04 ? this.cielPluie.setRGB(0.81 + (0.6 - 0.81) * r, 0.88 + (0.65 - 0.88) * r, 0.93 + (0.7 - 0.93) * r) : this.cielNormal;
+    this.matChaussee.color.setRGB(1 - 0.45 * w, 1 - 0.43 * w, 1 - 0.38 * w);
+    const L = this.pluie3d;
+    if (r < 0.02) { L.visible = false; return; }
+    L.visible = true;
+    const N = this.pluieN, n = Math.max(40, Math.floor(N * r)), pos = L.geometry.attributes.position.array, s = this.pluieGraines;
+    const bx = v.x, by = v.z, bz = -v.y, fx = Math.sin(v.cap), fz = -Math.cos(v.cap), k = v.v * 0.03;
+    for (let i = 0; i < n; i++) {
+      const dx = (((s[i * 3] * 50 - bx) % 50) + 75) % 50 - 25, dz = (((s[i * 3 + 1] * 50 - bz) % 50) + 75) % 50 - 25;
+      const dy = (((s[i * 3 + 2] * 16 - t * 12) % 16) + 16) % 16 - 1;
+      const x = bx + dx, y = by + dy, z = bz + dz;
+      pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z;
+      pos[i * 6 + 3] = x + fx * k; pos[i * 6 + 4] = y + 0.5; pos[i * 6 + 5] = z + fz * k;
+    }
+    L.geometry.attributes.position.needsUpdate = true;
+    L.geometry.setDrawRange(0, n * 2);
+  }
   // Voiture de commissaire : berline sportive argentée (nez vers -Z comme la voiture), bandeau de feux orange clignotants sur le toit.
   construireCommissaire() {
     const g = new THREE.Group();
@@ -1073,10 +1112,11 @@ export class Vue3D {
       f = f * f * (3 - 2 * f);
     }
     const lerp = (a, b) => a + (b - a) * f;
-    this.lumiereHemi.intensity = lerp(1.15, 0.5);
-    this.soleil.intensity = lerp(1.7, 0.3);
-    this.scene.fog.color.setRGB(lerp(0.812, 0.02), lerp(0.878, 0.02), lerp(0.933, 0.02));
-    this.scene.fog.near = lerp(250, 30); this.scene.fog.far = lerp(1400, 520);   // la sortie du tunnel reste visible de loin
+    const R = this.meteoR || 0;                                   // temps de pluie : lumière plus faible, brouillard gris et plus proche
+    this.lumiereHemi.intensity = lerp(1.15 * (1 - 0.25 * R), 0.5);
+    this.soleil.intensity = lerp(1.7 * (1 - 0.7 * R), 0.3);
+    this.scene.fog.color.setRGB(lerp(0.812 - 0.25 * R, 0.02), lerp(0.878 - 0.23 * R, 0.02), lerp(0.933 - 0.22 * R, 0.02));
+    this.scene.fog.near = lerp(250 * (1 - 0.7 * R), 30); this.scene.fog.far = lerp(1400 * (1 - 0.65 * R), 520);   // la sortie du tunnel reste visible de loin
     this.r.render(this.scene, this.camera);
   }
 }

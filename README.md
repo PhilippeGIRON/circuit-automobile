@@ -27,6 +27,10 @@ Plusieurs voitures, chacune avec ses réglages.
 
 `node essais/essai_moteur.mjs 5` (5 tours) ; `node essais/essai_moteur.mjs 12 arret_usure=18` (réglage modifié).
 
+## Météo : pluie et pneus intermédiaires
+
+Page « Météo » : une pluie réglable (intensité, début, durée, accélération du temps) dépose une pellicule d'eau sur la piste, par cases de 10 m (le tunnel reste sec, les voitures chassent l'eau sur leur trajectoire). Les slicks perdent la moitié de leur adhérence à 0,5 mm d'eau ; les gommes intermédiaires et de pluie évacuent l'eau mais adhèrent moins sur le sec et y surchauffent ; au-delà d'une vitesse critique la gomme flotte (aquaplanage). Le pilote peut voir l'eau, s'arrêter changer de pneus selon la météo (seuils réglables) et revenir aux slicks quand la piste sèche. Rendu : pluie, ciel gris, route sombre et bandeau d'état.
+
 ## Voiture de commissaire
 
 Réglage « Voiture de commissaire » (page Perturbations, section Épreuve) : au départ, le pilote doit suivre pendant un tour (ou plusieurs) une voiture de commissaire qui impose l'allure et qu'il ne dépasse pas. À la fin de son dernier tour, elle entre dans la voie des stands, la traverse et se gare après la sortie (elle reste visible) ; la course et le chronomètre démarrent au passage de la ligne suivant. Les pneus et les freins ont alors chauffé pendant le tour de suivi. Sans l'option, départ arrêté sur la grille comme avant.
