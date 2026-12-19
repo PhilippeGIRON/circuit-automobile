@@ -27,6 +27,21 @@ Plusieurs voitures, chacune avec ses réglages.
 
 `node essais/essai_moteur.mjs 5` (5 tours) ; `node essais/essai_moteur.mjs 12 arret_usure=18` (réglage modifié).
 
+## Étalonnage
+
+`node essais/etalonnage.mjs` compare le modèle à la réalité et mesure ce que le pilote fait de la voiture. Il calcule le **tour théorique** de la voiture (trajectoire de courbure minimale, vitesse limite en chaque point, passes d'accélération et de freinage sur le cercle d'adhérence : une borne, sans pilote), puis fait rouler le pilote.
+
+| Grandeur | Modèle | Réel | Fiabilité du repère |
+|---|---|---|---|
+| Moyenne d'un tour lancé (tendre) | 166 km/h | 172 km/h (pole 2025 : 1 min 09,954 s sur 3 337 m) | sourcée (formula1.com) |
+| Vitesse de pointe | 290 km/h | ≈ 290 km/h | ordre de grandeur |
+| Masse à vide | 800 kg | 800 kg | règlement 2025 |
+| Freinage maximal | 6,2 g (borne) ; 4,7 g (pilote) | 5 à 6 g | ordre de grandeur |
+| Écart entre gommes voisines | 0,7 s/tour | ≈ 0,5 à 0,8 s/tour | ordre de grandeur |
+| Durée de vie des pneus (tendre, moyen, dur) | 27, 40, 55 tours | ≈ 25-30, 40, 55-60 tours | ordre de grandeur |
+
+Constats : la voiture est calée à moins de 4 % de la pole réelle (le circuit modélisé fait 3 069 m au lieu de 3 337 m ; la comparaison porte sur la vitesse moyenne). Le pilote automatique fait 130 % du tour théorique (87 s contre 67 s) : c'est sa prudence et son suivi de trajectoire, pas la voiture, qui limitent le temps au tour. Les gommes et leur usure ont été recalées sur ces repères. Les repères « ordre de grandeur » viennent de valeurs courantes citées pour la F1, non vérifiées ici : à remplacer par de la télémétrie si on en dispose.
+
 ## Pages d'étude : l'ingénieur de course
 
 L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue de la voiture), puis une page par aspect de la programmation du robot, pensées pour l'enseignement de l'automatique :

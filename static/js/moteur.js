@@ -26,11 +26,13 @@ export const CONSTANTES = {
   // carburant : rendement thermique du moteur, pouvoir calorifique (J/kg), débit maximal imposé (kg/s), débit au ralenti (kg/s)
   rendementThermique: 0.5, pci: 43e6, debitMax: 100 / 3600, debitRalenti: 0.004,
 };
-// Gommes : adhérence (g par g de poids apparent) et vitesse d'usure (part de l'usure totale par seconde à pleine sollicitation)
+// Gommes : adhérence (g par g de poids apparent) et vitesse d'usure (part de l'usure totale par seconde à pleine sollicitation).
+// Étalonnage (19/12/2026) : écart d'environ 0,7 s par tour entre gommes voisines (réel : 0,5 à 0,8 s) ; durée de vie à Monaco d'environ 27, 40 et
+// 55 tours de 86 s (usure moyenne mesurée par tour : 3,7, 2,5 et 1,8 %, car la sollicitation moyenne est bien inférieure à la pleine sollicitation).
 export const GOMMES = {
-  tendre: { mu: 1.9, usure: 1 / 630, tOpt: 92, couleur: "#e8262d" },
-  moyen: { mu: 1.8, usure: 1 / 1030, tOpt: 100, couleur: "#f2c200" },
-  dur: { mu: 1.7, usure: 1 / 1500, tOpt: 108, couleur: "#e9e9e9" },
+  tendre: { mu: 1.84, usure: 1 / 860, tOpt: 92, couleur: "#e8262d" },
+  moyen: { mu: 1.8, usure: 1 / 1330, tOpt: 100, couleur: "#f2c200" },
+  dur: { mu: 1.76, usure: 1 / 1870, tOpt: 108, couleur: "#e9e9e9" },
 };
 export const KMH = 1 / 3.6;
 
