@@ -41,6 +41,7 @@ L'application est organisée en pages (barre sous l'en-tête) : **Course** (vue 
 | Prédictif | pilote prédictif (MPC) de la direction, seul pilote : prédiction sur horizon glissant, coût, contraintes molles, trajectoire prédite en direct |
 | Trajectoire | corde, ouverture, marge ; courbe de réglage et position latérale sur le tour |
 | Vitesse | plan de vitesse (adhérence supposée / réelle), estimation de l'adhérence par le pilote (observateur à saturation), régulateur PI ; réponse à un échelon sur la vraie mécanique, rejet de rafale, plan calculé en direct |
+| Mémoire | carnet de piste du pilote : sensations notées case par case dans les virages prononcés (adhérence, vitesse, usures), relues aux tours suivants pour anticiper ; carte des cases et liste des virages en direct |
 | Freinage | distance de freinage prévue / réelle, température des freins |
 | Pneus | adhérence selon l'usure, usure tour par tour, arrêts |
 | Tactique | règles « si… alors… » et leur état |

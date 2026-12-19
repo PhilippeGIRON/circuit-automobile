@@ -354,6 +354,32 @@ export const PAGES = [
 
   // ---------------------------------------------------------------------------------------------------------- freinage
   {
+    id: "memoire", titre: "Mémoire du circuit", court: "Mémoire", sections: ["memoire"],
+    resume: "Le pilote tient un carnet de piste : dans chaque virage prononcé, case par case le long de la piste, il note ce qu'il a ressenti. Aux tours suivants, il relit ce carnet pour anticiper.",
+    notions: [
+      "<b>Mémoire et abscisse</b> : la piste est découpée en cases de quelques mètres, repérées par l'abscisse (distance parcourue depuis la ligne). Le pilote connaît son abscisse comme une voiture connaît son odomètre.",
+      "<b>Sensations notées</b> : adhérence observée (accélération latérale quand les pneus saturent), courbure suivie, vitesse, accélération latérale maximale, usure des pneus et des freins au moment du passage.",
+      "<b>Économie de données</b> : seuls les virages prononcés sont retenus. Une ligne droite n'apprend rien sur l'adhérence ; la mémoire reste petite (quelques centaines de cases au plus).",
+      "<b>Premier tour</b> : une case n'est relue qu'à partir du tour suivant son écriture. Le pilote découvre la piste en la parcourant : au premier tour, il n'a rien en mémoire.",
+      "<b>Anticipation</b> : avant un virage où il a déjà saturé, le pilote applique à son plan de vitesse l'adhérence mémorisée (corrigée de l'usure des pneus depuis). Il freine plus tôt, sans attendre de saturer à nouveau. L'estimation en direct (page « Vitesse ») ne réagit qu'<i>après</i> la saturation, la mémoire agit <i>avant</i>.",
+      "<b>Oubli</b> : si le pilote passe prudemment, il n'observe plus de saturation et n'apprend plus rien. Sa méfiance s'estompe alors peu à peu : il retente la limite. C'est le compromis entre prudence et exploration.",
+    ],
+    experiences: [
+      "Ajoutez 15 % de perte d'adhérence (page « Perturbations »), avec puis sans mémoire. Regardez les contacts, tour par tour : où ont-ils lieu ? Pourquoi le premier tour ne change-t-il pas ?",
+      "Montez « Oubli » à 0,3 : la mémoire s'efface vite et le pilote retente la limite. Que devient le nombre de contacts sur 5 tours ?",
+      "Mettez « Zone d'influence » à 0 : le contact revient-il à l'épingle ? Pourquoi une case voisine d'un virage informe-t-elle sur la suivante ?",
+      "Passez « Virage prononcé : rayon maximal » à 400 m : combien de cases la mémoire retient-elle maintenant ? Qu'y gagne-t-on, qu'y perd-on ?",
+    ],
+    figures: [
+      {
+        id: "carte-mem", titre: "Le carnet de piste : adhérence retenue case par case", live: true, hauteur: 220,
+        aide: "Abscisse de la piste en abscisse, facteur d'adhérence mémorisé en ordonnée (1 : rien à signaler). Chaque barre est une case en mémoire ; les zones vides ne sont pas mémorisées.",
+        dessiner: ([c], { X }) => dessinerMemoire(c, X),
+      },
+      { id: "liste-mem", titre: "Virages mémorisés", live: true, html: true, dessiner: ([el], { X }) => { el.innerHTML = listeMemoire(X); } },
+    ],
+  },
+  {
     id: "freinage", titre: "Freinage", court: "Freinage", sections: ["freinage"],
     resume: "Freiner coûte de la chaleur : l'ingénieur doit planifier le freinage assez tôt pour tenir compte de l'adhérence, sans surchauffer ni user les disques.",
     notions: [
@@ -853,6 +879,56 @@ function tableRegles(X) {
   ];
   return `<table class="tableau regles"><thead><tr><th>Règle</th><th>Condition</th><th>Effet</th><th>État</th></tr></thead><tbody>${lignes.map((l) => `<tr>${l.map((c) => `<td style="text-align:left">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>` +
     `<p class="lecture">Prudence effective : <b>${fr(e.prudence, 2)}</b> (réglage de base ${fr(P.prudence, 2)}). Réglages enregistrés, en vigueur dans la course.</p>`;
+}
+
+function memoireVoiture(X) {
+  const v = X.voiture(), M = v.E?.memoire;
+  if (!M || !M.cases.size) return null;
+  const pas = v.P.mem_pas, L = X.course().piste.L;
+  const cases = [...M.cases.entries()].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ s: k * pas, ...e }));
+  return { pas, L, cases };
+}
+
+function dessinerMemoire(canvas, X) {
+  const { g, w, h } = preparer(canvas);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = css("--surface"); g.fillRect(0, 0, w, h);
+  g.font = "12px system-ui, sans-serif"; g.fillStyle = css("--texte-2");
+  const m = memoireVoiture(X);
+  if (!m) { g.fillText("Rien en mémoire : le pilote n'a pas encore parcouru de virage prononcé (ou la mémoire est désactivée).", 10, 20); return; }
+  const x0 = 44, x1 = w - 10, y0 = 26, y1 = h - 30, fmin = 0.4;
+  const X_ = (s) => x0 + (s / m.L) * (x1 - x0), Y_ = (f) => y1 - ((f - fmin) / (1.05 - fmin)) * (y1 - y0);
+  g.strokeStyle = css("--bord"); g.fillStyle = css("--texte-3");
+  for (const f of [0.5, 0.75, 1]) { g.beginPath(); g.moveTo(x0, Y_(f)); g.lineTo(x1, Y_(f)); g.stroke(); g.fillText(fr(f, 2), 6, Y_(f) + 4); }
+  for (let s = 0; s <= m.L; s += 500) { g.fillText(`${s} m`, X_(s) - 12, h - 10); }
+  const tour = X.etat().tourCourant ?? 1;
+  const lw = Math.max(2, (m.pas / m.L) * (x1 - x0));
+  for (const e of m.cases) {
+    g.fillStyle = e.adh < 0.97 ? COULEURS.rouge : COULEURS.vert;
+    g.globalAlpha = e.tour >= tour ? 0.35 : 1;                 // case écrite pendant le tour en cours : pas encore relue
+    g.fillRect(X_(e.s), Y_(e.adh), lw, y1 - Y_(e.adh));
+  }
+  g.globalAlpha = 1;
+  const v = X.voiture(); g.strokeStyle = COULEURS.bleu; g.lineWidth = 2; g.beginPath(); g.moveTo(X_(v.s), y0); g.lineTo(X_(v.s), y1); g.stroke(); g.lineWidth = 1;
+  g.fillStyle = css("--texte-2"); g.fillText(`${m.cases.length} cases en mémoire (≈ ${fr(m.cases.length * 7 / 1024, 1)} ko) · rouge : adhérence réduite · pâle : écrit pendant ce tour · trait bleu : la voiture`, x0, 14);
+}
+
+function listeMemoire(X) {
+  const m = memoireVoiture(X);
+  if (!m) return "<p class=\"aide\">Aucun virage mémorisé pour l'instant.</p>";
+  const zones = [];
+  for (const e of m.cases) {
+    const z = zones[zones.length - 1];
+    if (z && e.s - z.fin <= 2 * m.pas) { z.fin = e.s + m.pas; z.cases.push(e); } else zones.push({ debut: e.s, fin: e.s + m.pas, cases: [e] });
+  }
+  const lignes = zones.map((z) => {
+    const c = z.cases, moy = (f) => c.reduce((a, e) => a + f(e), 0) / c.length;
+    const lieu = LIEUX.reduce((b, l) => (Math.abs(l.s - (z.debut + z.fin) / 2) < Math.abs(b.s - (z.debut + z.fin) / 2) ? l : b), LIEUX[0]);
+    const proche = Math.abs(lieu.s - (z.debut + z.fin) / 2) < 120 ? lieu.nom : "";
+    const R = 1 / Math.max(...c.map((e) => e.kap));
+    return `<tr><td>${z.debut}–${z.fin} m</td><td style="text-align:left">${proche}</td><td>${fr(R, 0)} m</td><td>${fr(Math.min(...c.map((e) => e.adh)), 2)}</td><td>${fr(moy((e) => e.vit) * 3.6, 0)} km/h</td><td>${fr(Math.max(...c.map((e) => e.acc)) / 9.81, 1)} g</td><td>${fr(c[c.length - 1].usureP * 100, 0)} %</td><td>${fr(c[c.length - 1].usureF * 100, 1)} %</td><td>${Math.max(...c.map((e) => e.passages))}</td></tr>`;
+  });
+  return `<div style="overflow-x:auto"><table class="tableau"><thead><tr><th>Zone</th><th style="text-align:left">Virage</th><th>Rayon mini</th><th>Adhérence</th><th>Vitesse</th><th>Acc. lat. max</th><th>Pneus</th><th>Freins</th><th>Passages</th></tr></thead><tbody>${lignes.join("")}</tbody></table></div>`;
 }
 
 function listePerturbations(X) {

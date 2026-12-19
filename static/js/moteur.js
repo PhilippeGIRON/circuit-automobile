@@ -172,6 +172,55 @@ export function estimerAdherence(P, E, mes) {
   return E.adh;
 }
 
+// Mémoire du circuit : carnet de sensations du pilote, rempli pendant la course, relu aux tours suivants.
+// Pour ne garder qu'un petit volume de données, seuls les virages prononcés sont retenus (courbure de la trajectoire suivie, déduite de l'angle des
+// roues) et la piste est découpée en cases de mem_pas mètres le long de l'abscisse. Pour chaque case : adhérence observée (même principe que
+// l'estimation : accélération mesurée à la saturation des pneus), courbure, vitesse, accélération latérale maximale, usure des pneus et des freins.
+// Une case n'est relue qu'à partir du tour suivant celui où elle a été écrite : au premier tour, le pilote n'a rien en mémoire.
+export function memoriserCircuit(P, E, mes) {
+  if (P.mem_actif !== "oui") return;
+  const M = E.memoire ??= { cases: new Map(), cour: null };
+  const L = mes.L, b = Math.floor((((mes.s % L) + L) % L) / P.mem_pas);
+  const fermer = () => {
+    const c = M.cour; M.cour = null;
+    if (!c || c.n < 3) return;
+    const obs = c.sat ? c.adhSat : (c.info ? 1 : null);                     // saturation vue / sollicitation forte sans saturation / aucune information
+    const e = M.cases.get(c.b);
+    if (!e) M.cases.set(c.b, { adh: obs ?? 1, kap: c.kap, vit: c.vSomme / c.n, acc: c.acc, usureP: c.usureP, usureF: c.usureF, tour: c.tour, passages: 1 });
+    else {
+      e.adh = obs !== null ? e.adh + P.mem_poids * (obs - e.adh) : e.adh + P.mem_oubli * (1 - e.adh);
+      e.kap = c.kap; e.vit = c.vSomme / c.n; e.acc = c.acc; e.usureP = c.usureP; e.usureF = c.usureF; e.tour = c.tour; e.passages++;
+    }
+  };
+  if (M.cour && M.cour.b !== b) fermer();
+  const kc = Math.abs(Math.tan(mes.delta ?? 0)) / CONSTANTES.empattement;
+  if (kc < 1 / P.mem_rayon || mes.v < 4) return;
+  const c = M.cour ??= { b, n: 0, kap: 0, vSomme: 0, acc: 0, sat: false, adhSat: 1, info: false, usureP: 0, usureF: 0, tour: mes.tour };
+  c.n++; c.kap = Math.max(c.kap, kc); c.vSomme += mes.v; c.acc = Math.max(c.acc, Math.abs(mes.accLat ?? 0));
+  c.usureP = mes.usurePneu; c.usureF = mes.usureFrein; c.tour = mes.tour;
+  const demande = mes.v * mes.v * kc;
+  const mesuree = Math.abs(mes.accLat ?? 0);
+  const cap = P.mu_sup * (mes.rapportGomme ?? 1) * (G + P.appui_sup * mes.v * mes.v);
+  if (mes.v > 8 && demande > 4 && mesuree > P.adh_est_usage * cap) {
+    c.info = true;
+    if (mesuree / demande < P.adh_est_seuil) { c.adhSat = c.sat ? Math.min(c.adhSat, mesuree / cap) : mesuree / cap; c.sat = true; c.adhSat = Math.max(P.adh_est_min, Math.min(1, c.adhSat)); }
+  }
+}
+
+// Facteur d'adhérence que la mémoire attribue à une abscisse devant la voiture (1 : rien en mémoire). Corrigé de l'usure des pneus depuis l'écriture.
+function facteurMemoire(P, E, mes, sRel) {
+  const M = E.memoire;
+  if (!M) return 1;
+  const L = mes.L, b0 = Math.floor((((mes.s + sRel) % L + L) % L) / P.mem_pas), R = Math.round(P.mem_voisinage / P.mem_pas), nb = Math.floor(L / P.mem_pas) + 1;
+  let f = 1;
+  for (let k = -R; k <= R; k++) {                                   // l'adhérence est une propriété du virage : la plus mauvaise case voisine compte
+    const e = M.cases.get(((b0 + k) % nb + nb) % nb);
+    if (!e || e.tour >= mes.tour) continue;
+    f = Math.min(f, e.adh * Voiture.adherenceUsure(mes.usurePneu) / Voiture.adherenceUsure(e.usureP));
+  }
+  return Math.max(P.adh_est_min, Math.min(1, f));
+}
+
 // Régulateur de vitesse PI sur la voie « accélérateur » : écart de vitesse e = consigne − mesure (m/s) -> accélérateur, frein.
 // E.integrale est l'état de l'intégrateur (borné à [0, 1] : anti-emballement).
 export function commandeVitesse(P, E, e, dt) {
@@ -289,18 +338,21 @@ export function decider(cap, mes, P, E) {
   const vmaxP = P.vmax * KMH;
   // prudence effective selon les règles de tactique (calculée par la course, lue dans mes)
   estimerAdherence(P, E, mes);
+  memoriserCircuit(P, E, mes);
   const prud = mes.prudence * E.adh;                    // prudence de la course, corrigée par l'adhérence estimée
 
   // Milieu de piste et courbure estimée en chaque point
   const { cx, cy, kap } = milieuEtCourbure(pts, P.cap_lissage);
 
   // Plan de vitesse : limite en virage, lissée, puis passe arrière pour le freinage
-  const vlim = new Float64Array(N);
+  const vlim = new Float64Array(N), fm = new Float64Array(N), pm = new Float64Array(N);
   const coupe = 1 - 0.35 * P.ligne_int;
   for (let i = 0; i < N; i++) {
     let kmax = 0;
     for (let j = Math.max(0, i - 1); j <= Math.min(N - 1, i + 1); j++) kmax = Math.max(kmax, Math.abs(kap[j]));
-    vlim[i] = vitesseVirage(kmax * coupe, P, prud, vmaxP);
+    fm[i] = P.mem_actif === "oui" ? facteurMemoire(P, E, mes, pts[i].s) : 1;
+    pm[i] = mes.prudence * Math.min(E.adh, fm[i]);          // prudence du point : adhérence estimée et mémoire du circuit
+    vlim[i] = vitesseVirage(kmax * coupe, P, pm[i], vmaxP);
   }
   // Stands : limite de vitesse de la voie des stands et arrêt sur la ligne
   const stands = mes.stands;
@@ -328,7 +380,7 @@ export function decider(cap, mes, P, E) {
     const ds = pts[i + 1].s - pts[i].s;
     const k = Math.max(Math.abs(kap[i]), Math.abs(kap[i + 1]));
     const vn = vperm[i + 1];
-    const a = decelerationDispo(vn + 1, k, P, prud, mes.tempFrein);
+    const a = decelerationDispo(vn + 1, k, P, pm[i], mes.tempFrein);
     vperm[i] = Math.min(vlim[i], Math.sqrt(vn * vn + 2 * a * ds));
   }
 
@@ -413,7 +465,7 @@ export class Voiture {
     this.commande = { volant: 0, gaz: 0, frein: 0 };
     this.mesure = null;
     this.bruit = { graine: 12345 + this.id * 7919 + Math.round(this.P.pert_graine || 1) * 104729 };
-    this.E = { integrale: 0 };
+    this.E = { integrale: 0, memoire: this.E?.memoire };
   }
 
   // Adhérence relative des pneus selon l'usure (1 = neufs)
@@ -794,7 +846,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, s: v.s, L: v.piste.L, tour: e.tourCourant, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
