@@ -13,7 +13,9 @@ export const CONSTANTES = {
   // répartition des charges : hauteur du centre de gravité, part du poids à l'avant, part de l'appui aérodynamique à l'avant
   hauteurCG: 0.25, chargeAvant: 0.46, appuiAvant: 0.46,
   // transmission : voie (m), part du transfert de charge latéral prise par l'essieu arrière, part maximale du couple reportée sur la roue intérieure par un différentiel bloqué
-  voie: 1.55, partRoulisArriere: 0.5, biaisDiffMax: 0.2,
+  voie: 1.55, biaisDiffMax: 0.2,
+  // pneus : l'adhérence par newton baisse quand la charge de la roue augmente (μ × (1 − sensibilité × (Fz/Fz nominale − 1))) ; roulis : constante de temps (s)
+  sensibiliteCharge: 0.15, chargeNominale: 4500, tauRoulis: 0.06, glissementLong: 0.02,
   // chaîne de traction : réponse du moteur (retard pur, constante de temps), du frein (constante de temps), boîte à 8 rapports
   // (vitesses en km/h à 12 500 tr/min de chaque rapport), plage de passage des rapports, interruption de couple à chaque passage
   retardMoteur: 0.03, tauMoteur: 0.1, tauFrein: 0.05,
@@ -24,7 +26,7 @@ export const CONSTANTES = {
   freinC: 8000, freinH0: 100, freinH1: 3.5, tAir: 40,
   // pneus (thermique) : capacité thermique de la couche de gomme des 4 pneus (J/K), refroidissement (W/K) = h0 + h1·v, part de la puissance de
   // glissement et de roulement qui chauffe la gomme
-  pneuCth: 20000, pneuH0: 60, pneuH1: 3.2, pneuPartGlissement: 0.5, pneuPartRoulement: 0.6,
+  pneuCth: 20000, pneuH0: 60, pneuH1: 3.2, pneuPartGlissement: 0.65, pneuPartRoulement: 0.6,
   // carburant : rendement thermique du moteur, pouvoir calorifique (J/kg), débit maximal imposé (kg/s), débit au ralenti (kg/s)
   rendementThermique: 0.5, pci: 43e6, debitMax: 100 / 3600, debitRalenti: 0.004,
 };
@@ -291,7 +293,7 @@ export function colonne(P, etat, consigne, dt, couple = 0) {
 // ---------------------------------------------------------------------------------------------------------------
 // Pilote prédictif (commande prédictive, MPC) pour la direction
 // ---------------------------------------------------------------------------------------------------------------
-// À chaque décision, on prédit la trajectoire de la voiture sur un horizon de quelques secondes avec un modèle (voiture à deux roues, colonne de
+// À chaque décision, on prédit la trajectoire de la voiture sur un horizon de quelques secondes avec un modèle (voiture à deux roues, modèle simplifié de la voiture à quatre roues ; colonne de
 // direction du 2e ordre, vitesse prévue par le plan de vitesse) et on cherche la suite de consignes de volant (6 paliers) qui minimise un coût :
 // écart à la trajectoire souhaitée, écart de cap, marge avec les murs (contrainte « molle »), accélération latérale trop forte, variation du volant.
 // Seule la première consigne est appliquée ; tout est recalculé à la décision suivante (horizon fuyant). Résolution : descente par coordonnée
@@ -642,12 +644,12 @@ export class Voiture {
     const pt = p.point(s0);
     this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.z = pt.z;
     this.rapportN = 1; this.rpm = 6000; this.tPassage = 0; this.gazReel = 0; this.freinReel = 0; this.fileGaz = [];
-    this.v = 0; this.delta = 0; this.ddelta = 0; this.vy = 0; this.r = 0; this.Fyf = 0; this.Fyr = 0; this.derive = 0;
+    this.v = 0; this.delta = 0; this.ddelta = 0; this.vy = 0; this.r = 0; this.Fyf = 0; this.Fyr = 0; this.Fyw = [0, 0, 0, 0]; this.trLat = 0; this.derive = 0;
     this.i = Math.floor(s0 / p.pas) % p.n;
     this.s = s0; this.d = 0;
     this.pneu = this.P.pneu_depart;
     this.usurePneu = 0; this.usureFrein = (this.P.frein_usure_depart || 0) / 100; this.tempFrein = 200;
-    this.tempPneu = this.P.pneu_temp_depart ?? 80; this.gripTemp = Voiture.adherenceTemperature(this.tempPneu, this.pneu);
+    this.tempPneu = this.P.pneu_temp_depart ?? 80; this.tempRoues = [this.tempPneu, this.tempPneu, this.tempPneu, this.tempPneu]; this.gripTemp = Voiture.adherenceTemperature(this.tempPneu, this.pneu);
     this.carburant = this.P.carburant_depart > 0 ? this.P.carburant_depart : Math.max(3, (this.P.tours || 5) * 1.3 * 1.05); this.carburantDepart = this.carburant;
     this.accLat = 0; this.accLong = 0; this.gaz = 0; this.frein = 0;
     this.contact = 0; this.contacts = 0; this.remises = 0; this.immobile = 0;
@@ -688,16 +690,26 @@ export class Voiture {
     const N = m * G * Math.cos(Math.atan(pente)) + appui;
     this.grip = Voiture.adherenceUsure(this.usurePneu);
     this.gripTotal = this.grip * this.milieu.adh;
-    this.gripTemp = Voiture.adherenceTemperature(this.tempPneu, this.pneu);
-    const mu = GOMMES[this.pneu].mu * this.gripTotal * this.gripTemp;
+    const muB = GOMMES[this.pneu].mu * this.gripTotal;
 
-    // Charges par essieu : poids, appui aérodynamique réparti, transfert longitudinal (accélération du pas précédent)
+    // Charges verticales par roue (0 avant gauche, 1 avant droite, 2 arrière gauche, 3 arrière droite ; y > 0 à droite) : poids, appui aérodynamique
+    // réparti, transfert longitudinal (accélération du pas précédent) puis transfert latéral. Le transfert latéral m·a·h/voie suit l'accélération
+    // latérale avec la dynamique du roulis (1er ordre) ; l'essieu avant en porte la part `roulis_avant` (raideur des barres antiroulis).
     const poids = m * G * Math.cos(Math.atan(pente));
     const transfert = m * this.accLong * C.hauteurCG / C.empattement;      // freinage : l'avant se charge, l'arrière se délleste
     const FzAv = Math.max(0.05 * N, poids * C.chargeAvant + appui * C.appuiAvant - transfert);
     const FzAr = Math.max(0.05 * N, poids * (1 - C.chargeAvant) + appui * (1 - C.appuiAvant) + transfert);
     this.chargeAv = FzAv / (FzAv + FzAr);
-    const FadhAv = mu * FzAv, FadhAr = mu * FzAr;
+    this.trLat += (m * this.accLat * C.hauteurCG / C.voie - this.trLat) * (1 - Math.exp(-dt / C.tauRoulis));
+    const rho = (P.roulis_avant ?? 50) / 100;
+    const dAv = Math.max(-0.9 * FzAv / 2, Math.min(0.9 * FzAv / 2, rho * this.trLat)), dAr = Math.max(-0.9 * FzAr / 2, Math.min(0.9 * FzAr / 2, (1 - rho) * this.trLat));
+    const Fz = [FzAv / 2 + dAv, FzAv / 2 - dAv, FzAr / 2 + dAr, FzAr / 2 - dAr];
+    // adhérence de chaque roue : gomme, usure, piste, température de la roue, sensibilité à la charge
+    this.Fzw = Fz;
+    const gT = this.tempRoues.map((T) => Voiture.adherenceTemperature(T, this.pneu));
+    this.gripTemp = (gT[0] + gT[1] + gT[2] + gT[3]) / 4;
+    this.gripTempLim = Math.min((gT[0] + gT[1]) / 2, (gT[2] + gT[3]) / 2);          // l'essieu le moins adhérent limite la voiture (lu par le pilote sur les capteurs de température)
+    const Fadh = Fz.map((f, k) => muB * gT[k] * Math.max(0.5, Math.min(1.4, 1 - C.sensibiliteCharge * (f / C.chargeNominale - 1))) * f);
     const L = C.empattement, lr = C.chargeAvant * L, lf = L - lr;           // distances du centre de gravité aux essieux avant et arrière
 
     // Efforts longitudinaux par essieu : propulsion à l'arrière, freinage réparti ; chaque essieu est plafonné à son adhérence (antiblocage)
@@ -722,46 +734,55 @@ export class Voiture {
     const Fdemande = this.tPassage > 0 || this.carburant <= 0 ? 0 : this.gazReel * Math.min(C.rendement * C.puissance * puissanceRel / Math.max(v, 2), C.forceMoteurMax);
     const FfreinDem = this.freinReel * C.freinMax * fade * Voiture.efficaciteFrein(this.usureFrein);
     const kb = (this.P.frein_repartition ?? 62) / 100;                    // part du freinage sur l'essieu avant (réglage de la voiture)
-    const FbrAv = Math.min(kb * FfreinDem, 0.9 * FadhAv);
-    const FbrAr = Math.min((1 - kb) * FfreinDem, 0.9 * FadhAr);
-    // antipatinage : la poussée est plafonnée à ce qui reste de l'adhérence arrière une fois la force latérale actuelle (majorée) prélevée
-    const reserveAr = Math.sqrt(Math.max(0, (0.95 * FadhAr) ** 2 - Math.min(1.2 * Math.abs(this.Fyr), 0.95 * FadhAr) ** 2));
-    // Différentiel : en virage, le transfert de charge latéral décharge la roue arrière intérieure. Un différentiel ouvert répartit le couple à parts
-    // égales : la poussée est limitée par la roue la moins chargée (capacité = adhérence de l'essieu − 2 × transfert). Bloqué, les deux roues poussent
-    // jusqu'à leur limite (capacité de l'essieu entier). Le taux de blocage interpole. Contrepartie : un différentiel qui bloque reporte du couple sur la roue
-    // intérieure (la plus lente), ce qui crée un moment de lacet opposé au virage (sous-virage en accélération).
+    // Freinage : réparti entre les essieux (kb), puis à parts égales entre les deux roues d'un essieu ; chaque roue est plafonnée à son adhérence (antiblocage)
+    const Fbr = [Math.min(kb * FfreinDem / 2, 0.9 * Fadh[0]), Math.min(kb * FfreinDem / 2, 0.9 * Fadh[1]),
+      Math.min((1 - kb) * FfreinDem / 2, 0.9 * Fadh[2]), Math.min((1 - kb) * FfreinDem / 2, 0.9 * Fadh[3])];
+    // Traction (antipatinage) : chaque roue arrière ne peut pousser que de ce qui reste de son adhérence une fois sa force latérale actuelle (majorée) prélevée.
+    const reserve = (k) => Math.sqrt(Math.max(0, (0.95 * Fadh[k]) ** 2 - Math.min(1.2 * Math.abs(this.Fyw[k]), 0.95 * Fadh[k]) ** 2));
+    const Cg = reserve(2), Cd = reserve(3);
+    // Différentiel : ouvert, le couple se répartit à parts égales et la roue la moins chargée (l'intérieure en virage) limite la poussée des deux ;
+    // bloqué, chaque roue pousse jusqu'à sa limite. Le taux de blocage interpole. Un différentiel qui bloque reporte du couple sur la roue intérieure
+    // (la plus lente) : la différence de poussée entre les roues crée directement un moment de lacet opposé au virage (sous-virage en accélération).
     const lam = (this.P.diff_blocage ?? 100) / 100;
-    const dFzAr = C.partRoulisArriere * m * Math.abs(this.accLat) * C.hauteurCG / C.voie;
-    const kDiff = 1 - (1 - lam) * Math.min(0.85, 2 * dFzAr / Math.max(FzAr, 1));
-    const Fdrive = Math.min(Fdemande, reserveAr * kDiff);
-    this.kDiff = kDiff;
-    const momentDiff = -Math.tanh(this.r / 0.03) * lam * C.biaisDiffMax * Math.max(0, Fdrive) * C.voie / 2;
-    const Fbrake = FbrAv + FbrAr;
-    const FxAv = -FbrAv, FxAr = Fdrive - FbrAr;
-    // Il reste à chaque essieu de quoi tenir latéralement ce que la force longitudinale ne consomme pas (ellipse d'adhérence)
-    const DyAv = (1 - C.sousVirage) * Math.sqrt(Math.max(0, FadhAv * FadhAv - FxAv * FxAv));
-    const DyAr = (1 + C.sousVirage) * Math.sqrt(Math.max(0, FadhAr * FadhAr - FxAr * FxAr));
+    const Fouvert = 2 * Math.min(Fdemande / 2, Cg, Cd), Fbloque = Math.min(Fdemande, Cg + Cd);
+    const Fax = Fouvert + lam * (Fbloque - Fouvert);
+    const biais = lam * C.biaisDiffMax * Math.tanh(this.r / 0.03);          // part du couple reportée sur la roue droite (intérieure si r > 0)
+    let Fd = Math.min(Cd, Fax / 2 * (1 + biais)); const Fg = Math.min(Cg, Fax - Fd); Fd = Math.min(Cd, Fax - Fg);
+    this.kDiff = Fdemande > 1 ? Math.min(1, (Fg + Fd) / Fdemande) : 1;
+    const Fdrive = Fg + Fd;
+    const Fbrake = Fbr[0] + Fbr[1] + Fbr[2] + Fbr[3];
+    const Fx = [-Fbr[0], -Fbr[1], Fg - Fbr[2], Fd - Fbr[3]];
+    // Il reste à chaque roue de quoi tenir latéralement ce que la force longitudinale ne consomme pas (ellipse d'adhérence)
+    const Dy = Fx.map((fx, k) => (k < 2 ? 1 - C.sousVirage : 1 + C.sousVirage) * Math.sqrt(Math.max(0, Fadh[k] * Fadh[k] - fx * fx)));
     const Fresist = trainee + C.roulement * m * G + m * G * pente;
 
-    // Dynamique du plan (modèle à deux roues) : vitesses longitudinale vx, latérale vy (vers la droite) et de lacet r (vers la droite).
-    // Forces latérales des pneus : fonction de l'angle de dérive (courbe qui croît, passe par un pic puis décroît doucement), avec une
-    // longueur de relaxation ; intégration en sous-pas pour la raideur des pneus.
+    // Dynamique du plan (modèle à quatre roues) : vitesses longitudinale vx, latérale vy (vers la droite) et de lacet r (vers la droite).
+    // Chaque roue a sa vitesse (celle du centre de gravité plus l'effet de la rotation), donc son angle de dérive ; sa force latérale suit une courbe qui
+    // croît, passe par un pic puis décroît doucement, avec une longueur de relaxation. Forces et moments sont sommés sur les quatre roues.
+    // Sous-pas pour la raideur des pneus. Pas de géométrie d'Ackermann : les deux roues avant ont le même angle.
     const delta = this.delta, cd = Math.cos(delta), sd = Math.sin(delta);
     const nSous = 4, hs = dt / nSous;
-    let vx = this.v, vy = this.vy, r = this.r, alfL = 0, alrL = 0;
+    const yw = [-C.voie / 2, C.voie / 2, -C.voie / 2, C.voie / 2], xw = [lf, lf, -lr, -lr];
+    let vx = this.v, vy = this.vy, r = this.r;
+    const alw = [0, 0, 0, 0];
+    let Fys = 0;
     const vx0 = vx;
     for (let k = 0; k < nSous; k++) {
-      const vxe = Math.max(vx, 4);
-      const alf = Math.atan((vy + lf * r) / vxe) - delta, alr = Math.atan((vy - lr * r) / vxe);
-      alfL = alf; alrL = alr;
-      const cible = (D, al) => -D * Math.sin(C.pneuC * Math.atan(C.pneuB * al));
       const tau = Math.min(1, Math.max(vx, 3) / C.pneuRelax * hs);
-      this.Fyf += (cible(DyAv, alf) - this.Fyf) * tau;
-      this.Fyr += (cible(DyAr, alr) - this.Fyr) * tau;
-      const Fyav = this.Fyf * cd + FxAv * sd;                            // force latérale de l'essieu avant dans le repère de la voiture
-      const ax = (FxAv * cd - this.Fyf * sd + FxAr - Fresist) / m + vy * r;
-      const ay = (Fyav + this.Fyr) / m - vx * r;
-      const ar = (lf * Fyav - lr * this.Fyr + momentDiff) / C.inertieLacet;
+      let Fxs = 0, M = 0; Fys = 0;
+      for (let w = 0; w < 4; w++) {
+        const vxw = Math.max(vx - r * yw[w], 4);
+        const al = Math.atan((vy + xw[w] * r) / vxw) - (w < 2 ? delta : 0);
+        alw[w] = al;
+        const cible = -Dy[w] * Math.sin(C.pneuC * Math.atan(C.pneuB * al));
+        this.Fyw[w] += (cible - this.Fyw[w]) * tau;
+        const cw = w < 2 ? cd : 1, sw = w < 2 ? sd : 0;
+        const fxb = Fx[w] * cw - this.Fyw[w] * sw, fyb = this.Fyw[w] * cw + Fx[w] * sw;       // forces dans le repère de la voiture
+        Fxs += fxb; Fys += fyb; M += xw[w] * fyb - yw[w] * fxb;
+      }
+      const ax = (Fxs - Fresist) / m + vy * r;
+      const ay = Fys / m - vx * r;
+      const ar = M / C.inertieLacet;
       vx += ax * hs; vy += ay * hs; r += ar * hs;
       if (vx < 0.05 && ax < 0) vx = Math.max(0, vx);
       // À basse vitesse l'angle de dérive n'a pas de sens : on rejoint peu à peu la cinématique de la voiture à direction seule
@@ -776,9 +797,10 @@ export class Voiture {
     this.v = vx; this.vy = vy; this.r = r;
     this.derive = Math.atan2(vy, Math.max(vx, 1));
     this.accLong = (vx - vx0) / dt;
-    this.accLat = (this.Fyf * cd + FxAv * sd + this.Fyr) / m;
-    const Flat = Math.abs(this.Fyf * cd + this.Fyr);
-    const FlongMax = FadhAv + FadhAr;
+    this.Fyf = this.Fyw[0] + this.Fyw[1]; this.Fyr = this.Fyw[2] + this.Fyw[3];
+    this.accLat = Fys / m;
+    const Flat = Math.abs(Fys);
+    const FlongMax = Fadh[0] + Fadh[1] + Fadh[2] + Fadh[3];
     this.gaz = cmd.gaz; this.frein = cmd.frein;
 
     // Usure des pneus (sollicitation par rapport à l'adhérence de gommes neuves)
@@ -787,10 +809,13 @@ export class Voiture {
     this.usurePneu = Math.min(1, this.usurePneu + GOMMES[this.pneu].usure * usage * usage * Voiture.surusure(this.tempPneu, this.pneu) * dt);
     // Température des pneus : la puissance dissipée par le glissement (force latérale × vitesse de glissement, force longitudinale × glissement
     // longitudinal estimé à 4 %) et par le roulement chauffe la gomme ; l'air et la piste la refroidissent (d'autant plus que la voiture va vite).
-    const Pglis = Math.abs(this.Fyf) * v * Math.abs(Math.sin(alfL)) + Math.abs(this.Fyr) * v * Math.abs(Math.sin(alrL)) + 0.04 * (Math.abs(FxAv) + Math.abs(FxAr)) * v;
-    const Proul = C.roulement * m * G * v;
     const Tpiste = P.pert_temp_piste ?? 35;
-    this.tempPneu += ((C.pneuPartGlissement * Pglis + C.pneuPartRoulement * Proul) - (C.pneuH0 + C.pneuH1 * v) * (this.tempPneu - Tpiste)) / C.pneuCth * dt;
+    for (let w = 0; w < 4; w++) {                           // chaque pneu a sa température (un quart de la capacité et du refroidissement)
+      const Pglis = Math.abs(this.Fyw[w]) * v * Math.abs(Math.sin(alw[w])) + C.glissementLong * Math.abs(Fx[w]) * v;
+      const Proul = C.roulement * m * G / 4 * v;
+      this.tempRoues[w] += ((C.pneuPartGlissement * Pglis + C.pneuPartRoulement * Proul) - (C.pneuH0 + C.pneuH1 * v) / 4 * (this.tempRoues[w] - Tpiste)) / (C.pneuCth / 4) * dt;
+    }
+    this.tempPneu = (this.tempRoues[0] + this.tempRoues[1] + this.tempRoues[2] + this.tempRoues[3]) / 4;
     // Carburant : débit proportionnel à la puissance mécanique fournie (rendement thermique), borné par le débit maximal autorisé
     const Pmeca = Math.max(0, Fdrive) * v / C.rendement;
     this.debit = this.carburant > 0 ? Math.min(C.debitMax, Pmeca / (C.rendementThermique * C.pci) + C.debitRalenti) : 0;
@@ -824,7 +849,7 @@ export class Voiture {
     if (this.v < 1.0 && !this.enArret) this.immobile += dt; else this.immobile = 0;
     if (this.immobile > 6) {
       const pt = this.piste.point(this.s);
-      this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.v = 8; this.delta = 0; this.ddelta = 0; this.vy = 0; this.r = 0; this.Fyf = 0; this.Fyr = 0;
+      this.x = pt.x; this.y = pt.y; this.cap = pt.cap; this.v = 8; this.delta = 0; this.ddelta = 0; this.vy = 0; this.r = 0; this.Fyf = 0; this.Fyr = 0; this.Fyw = [0, 0, 0, 0]; this.trLat = 0;
       this.remises++; this.immobile = 0;
     }
   }
@@ -841,7 +866,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "retardPedEst", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "retardEst", "retardPedEst", "tAG", "tAD", "tRG", "tRD", "fzAG", "fzAD", "fzRG", "fzRD", "tempPneu", "gripTemp", "carburant", "prudence", "vent", "regime"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -1002,7 +1027,7 @@ export class Course {
   // Adhérence de la gomme que connaît le pilote, par rapport à la gomme moyenne neuve à sa température idéale : composition, et température
   // des pneus si le pilote la lit (capteurs infrarouges) et connaît la fenêtre de la gomme.
   rapportGomme(v) {
-    return GOMMES[v.pneu].mu / GOMMES.moyen.mu * (v.P.pneu_temp_pilote === "non" ? 1 : Voiture.adherenceTemperature(v.tempPneu, v.pneu));
+    return GOMMES[v.pneu].mu / GOMMES.moyen.mu * (v.P.pneu_temp_pilote === "non" ? 1 : (v.gripTempLim ?? Voiture.adherenceTemperature(v.tempPneu, v.pneu)));
   }
 
   prudenceEffective(v, e) {
@@ -1120,7 +1145,8 @@ export class Course {
         const e = this.etats[i];
         this.traces[i].pousser({
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
-          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, retardPedEst: (v.E.tauP ?? 0) * 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal * v.gripTemp / v.P.mu_sup, retardEst: (v.E.tau ?? 0) * 1000, retardPedEst: (v.E.tauP ?? 0) * 1000,
+          tAG: v.tempRoues[0], tAD: v.tempRoues[1], tRG: v.tempRoues[2], tRD: v.tempRoues[3], fzAG: (v.Fzw?.[0] ?? 0) / 1000, fzAD: (v.Fzw?.[1] ?? 0) / 1000, fzRG: (v.Fzw?.[2] ?? 0) / 1000, fzRD: (v.Fzw?.[3] ?? 0) / 1000, tempPneu: v.tempPneu, gripTemp: v.gripTemp, carburant: v.carburant,
           prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
         });
       });
@@ -1152,7 +1178,7 @@ export class Course {
       if (e.arretChrono >= v.P.arret_duree && (!e.arretManuel || e.liberer)) {
         e.arretManuel = false; e.liberer = false;
         const avant = v.pneu, usure = v.usurePneu;
-        v.pneu = v.P.pneu_arret; v.usurePneu = 0; v.tempPneu = v.P.pneu_temp_depart ?? 80;          // pneus neufs sortis des couvertures chauffantes
+        v.pneu = v.P.pneu_arret; v.usurePneu = 0; v.tempPneu = v.P.pneu_temp_depart ?? 80; v.tempRoues = [v.tempPneu, v.tempPneu, v.tempPneu, v.tempPneu];          // pneus neufs sortis des couvertures chauffantes
         e.arrets.push({ tour: e.tourCourant, t: this.t, avant, usure, apres: v.pneu, motif: e.arretMotif });
         e.journal.push({ t: this.t, texte: `Pneus changés : ${avant} (${Math.round(usure * 100)} %) → ${v.pneu}` });
         e.arretPhase = "sortie"; e.arretDemande = false; e.sortieDepuis = this.t;

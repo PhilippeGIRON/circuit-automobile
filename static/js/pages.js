@@ -164,7 +164,7 @@ export const PAGES = [
     id: "predictif", titre: "Pilote prédictif (MPC)", court: "Prédictif", sections: ["mpc"],
     resume: "Le pilote ne réagit pas après coup : il prédit ce que fera la voiture pour chaque suite de volants possible, et applique le début de la meilleure. C'est le seul pilote de la direction.",
     notions: [
-      "<b>Modèle</b> : le pilote connaît (une version simplifiée de) la voiture : un modèle à deux roues, la colonne de direction du 2e ordre et la vitesse prévue par le plan de vitesse. Il s'en sert pour <i>prédire</i> la trajectoire.",
+      "<b>Modèle</b> : le pilote connaît (une version simplifiée de) la voiture : un modèle simplifié à deux roues (la voiture réelle en a quatre), la colonne de direction du 2e ordre et la vitesse prévue par le plan de vitesse. Il s'en sert pour <i>prédire</i> la trajectoire.",
       "<b>Coût</b> : on additionne l'écart à la trajectoire souhaitée, l'écart de cap, la variation du volant et les dépassements des limites. La meilleure suite de volants est celle dont le coût est le plus faible.",
       "<b>Contraintes molles</b> : la marge avec les murs et l'accélération latérale maximale ne sont pas interdites mais pénalisées très fort. Ainsi un problème sans solution parfaite (virage trop serré) donne quand même une réponse.",
       "<b>Horizon fuyant</b> : seule la première consigne est appliquée ; 40 ms plus tard, on mesure à nouveau et on recalcule tout. Les erreurs du modèle sont corrigées par ce retour à chaque pas.",
@@ -465,20 +465,24 @@ export const PAGES = [
 
   // ---------------------------------------------------------------------------------------------------------- mécanique
   {
-    id: "meca", titre: "Réglages mécaniques : freinage et différentiel", court: "Mécanique", sections: ["meca"],
-    resume: "Avant la course, l'ingénieur règle la voiture elle-même. Ces deux réglages dépendent du transfert de charge : quand la voiture freine, son poids passe sur l'avant ; en virage, il passe sur la roue extérieure.",
+    id: "meca", titre: "Réglages mécaniques : freinage, roulis et différentiel", court: "Mécanique", sections: ["meca"],
+    resume: "Avant la course, l'ingénieur règle la voiture elle-même. Ces réglages dépendent du transfert de charge : quand la voiture freine, son poids passe sur l'avant ; en virage, il passe sur la roue extérieure.",
     notions: [
       "<b>Transfert de charge longitudinal</b> : en freinant à 5 g, le poids reporté sur l'avant vaut m·a·h/L (h : hauteur du centre de gravité, L : empattement). L'essieu avant peut alors transmettre bien plus de force que l'arrière.",
       "<b>Répartition du freinage</b> : si l'avant reçoit une part du freinage supérieure à sa part d'adhérence, il sature le premier (le freinage plafonne, la voiture sous-vire) ; dans l'autre sens, c'est l'arrière qui sature (la voiture devient instable). L'optimum suit la charge de chaque essieu, et celle-ci change avec la décélération et l'appui aérodynamique.",
       "<b>Transfert de charge latéral</b> : en virage, la roue extérieure se charge et l'intérieure se décharge de ΔFz = m·a<sub>lat</sub>·h/voie (partagé entre les deux essieux). Deux roues portant des charges différentes n'ont pas la même adhérence.",
-      "<b>Différentiel ouvert</b> : il répartit le couple à parts égales entre les deux roues motrices. La roue intérieure, déchargée, patine la première et limite la poussée de tout l'essieu : capacité = adhérence de l'essieu − 2·ΔFz.",
-      "<b>Différentiel bloqué</b> : les deux roues tournent ensemble, chacune pousse jusqu'à sa limite (meilleure traction à la sortie des virages). Mais la roue intérieure, plus lente, reçoit plus de couple : il en résulte un moment de lacet qui s'oppose au virage (sous-virage en accélération). Ce moment n'est pas modélisé en décélération.",
+      "<b>Quatre roues</b> : chaque roue a sa charge verticale (poids, appui, transferts), son adhérence, son angle de dérive, sa force latérale et sa température. Les forces des quatre roues s'additionnent pour donner l'accélération et le moment de lacet.",
+      "<b>Sensibilité à la charge</b> : l'adhérence par newton baisse quand la charge d'un pneu augmente. Deux roues inégalement chargées adhèrent donc moins, ensemble, que deux roues également chargées : le transfert de charge latéral coûte de l'adhérence à l'essieu qui le porte.",
+      "<b>Raideur au roulis</b> : le transfert latéral total (m·a·h/voie) se partage entre les essieux selon la raideur des barres antiroulis. L'essieu qui en porte le plus perd le plus d'adhérence : plus à l'avant, la voiture sous-vire ; plus à l'arrière, elle survire. Le transfert suit l'accélération latérale avec le retard du roulis (60 ms).",
+      "<b>Différentiel ouvert</b> : il répartit le couple à parts égales entre les deux roues motrices. La roue intérieure, déchargée, patine la première et limite la poussée de tout l'essieu : capacité = 2 × la limite de la roue la moins chargée.",
+      "<b>Différentiel bloqué</b> : les deux roues tournent ensemble, chacune pousse jusqu'à sa limite (meilleure traction à la sortie des virages). Mais la roue intérieure, plus lente, reçoit plus de couple : la différence de poussée entre les roues crée un moment de lacet qui s'oppose au virage (sous-virage en accélération). Ce report de couple n'est pas modélisé en décélération.",
       "<b>Compromis</b> : aucun réglage n'est le meilleur partout. Le pilote ne connaît pas ces réglages : il découvre la limite de sa voiture par la mesure (estimation de l'adhérence, mémoire du circuit).",
     ],
     experiences: [
       "Mettez la répartition à 55 % puis à 85 % : relevez le temps au tour et les contacts. Pourquoi un réglage trop arrière est-il bien plus dangereux qu'un réglage trop avant ?",
       "Sur la première figure, comparez la répartition qui donne la décélération maximale à 100 km/h et à 300 km/h. Pourquoi l'optimum se déplace-t-il quand l'appui aérodynamique augmente ?",
       "Faites varier le blocage du différentiel de 0 à 100 % et relevez le temps du tour. Pourquoi l'effet est-il si faible à Monaco (virages lents, mais accélérations limitées par l'adhérence) ?",
+      "Mettez la raideur au roulis à l'avant à 35 % puis à 65 % : relevez le temps au tour et les températures des pneus avant et arrière sur la figure en direct. Quel essieu travaille le plus dans chaque cas ?",
       "Page « Perturbations » : perdez 20 % d'adhérence avec un différentiel ouvert puis bloqué. Lequel pardonne le plus ?",
     ],
     figures: [
@@ -511,15 +515,29 @@ export const PAGES = [
         id: "traction", titre: "Traction en virage selon le blocage du différentiel", labo: true, hauteur: 250,
         aide: "Part de l'adhérence de l'essieu arrière utilisable pour pousser, selon l'accélération latérale, à 120 km/h. Le transfert de charge décharge la roue intérieure ; un différentiel ouvert en subit toute la perte.",
         dessiner: ([c], { p }) => {
-          const m = CONSTANTES.masse, v = 120 / 3.6, Cc = CONSTANTES;
+          const m = CONSTANTES.masse, v = 120 / 3.6, Cc = CONSTANTES, mu = muReel(p);
           const FzAr = m * G * (1 - Cc.chargeAvant) + m * appuiReel() * v * v * (1 - Cc.appuiAvant);
-          const k = (lam, g) => 1 - (1 - lam) * Math.min(0.85, 2 * Cc.partRoulisArriere * m * g * G * Cc.hauteurCG / Cc.voie / FzAr);
+          const rho = p.roulis_avant / 100, sens = (f) => Math.max(0.5, Math.min(1.4, 1 - Cc.sensibiliteCharge * (f / Cc.chargeNominale - 1)));
+          const cap = (f) => mu * sens(f) * f;                                    // limite d'une roue de charge f
+          const ref = 2 * cap(FzAr / 2);
+          const k = (lam, g) => {
+            const d = Math.min(0.9 * FzAr / 2, (1 - rho) * m * g * G * Cc.hauteurCG / Cc.voie), ci = cap(FzAr / 2 - d), ce = cap(FzAr / 2 + d);
+            const ouvert = 2 * Math.min(ci, ce), bloque = ci + ce;
+            return (ouvert + lam * (bloque - ouvert)) / ref;
+          };
           const gs = []; for (let x = 0; x <= 3.01; x += 0.1) gs.push(x);
           const serie = (lam, couleur, libelle, tirets) => ({ x: gs, y: gs.map((g) => k(lam, g)), couleur, libelle, tirets });
           tracer(c, { series: [serie(0, COULEURS.rouge, "ouvert (0 %)"), serie(0.5, COULEURS.orange, "50 %"), serie(1, COULEURS.vert, "bloqué (100 %)"), serie(p.diff_blocage / 100, COULEURS.bleu, "votre réglage", true)],
             xlabel: "accélération latérale (g)", ylabel: "traction disponible (part de l'essieu)", ymin: 0, ymax: 1.05 });
           return `À 2 g : ${fr(k(0, 2) * 100, 0)} % de la traction avec un différentiel ouvert, ${fr(k(p.diff_blocage / 100, 2) * 100, 0)} % avec votre réglage.`;
         },
+      },
+      {
+        id: "charges", titre: "En course : charge verticale de chaque roue", live: true, hauteur: 190,
+        aide: "20 dernières secondes. En virage, les roues extérieures se chargent et les intérieures se déchargent ; au freinage, les roues avant se chargent. L'appui aérodynamique ajoute de la charge à grande vitesse.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 20, ymin: 0, ylabel: "kN", courbes: [
+          { cle: "fzAG", libelle: "avant gauche", couleur: COULEURS.bleu }, { cle: "fzAD", libelle: "avant droite", couleur: COULEURS.vert },
+          { cle: "fzRG", libelle: "arrière gauche", couleur: COULEURS.orange }, { cle: "fzRD", libelle: "arrière droite", couleur: COULEURS.rouge }] }),
       },
     ],
   },
@@ -583,6 +601,14 @@ export const PAGES = [
             lignesY: [{ y: GOMMES[v.pneu].tOpt, libelle: "température idéale", couleur: COULEURS.vert }] });
           oscillo(c2, X.trace(), { duree: 60, ylabel: "facteur", ymin: 0.6, ymax: 1.05, courbes: [{ cle: "gripTemp", libelle: "adhérence due à la température", couleur: COULEURS.bleu }] });
         },
+      },
+      {
+        id: "troues", titre: "En course : température de chaque pneu", live: true, hauteur: 190,
+        aide: "60 dernières secondes. Les roues arrière, motrices, chauffent plus que les avant ; en virage, le côté extérieur travaille plus. La température idéale de la gomme est en vert.",
+        dessiner: ([c], { X }) => oscillo(c, X.trace(), { duree: 60, ymin: 40, ymax: 140, ylabel: "°C", courbes: [
+          { cle: "tAG", libelle: "avant gauche", couleur: COULEURS.bleu }, { cle: "tAD", libelle: "avant droite", couleur: COULEURS.vert },
+          { cle: "tRG", libelle: "arrière gauche", couleur: COULEURS.orange }, { cle: "tRD", libelle: "arrière droite", couleur: COULEURS.rouge }],
+          lignesY: [{ y: GOMMES[X.voiture().pneu].tOpt, libelle: "température idéale", couleur: COULEURS.vert }] }),
       },
       {
         id: "usure", titre: "En course : usure des pneus tour après tour", live: true,
