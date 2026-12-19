@@ -242,17 +242,21 @@ export const PAGES = [
 
   // ---------------------------------------------------------------------------------------------------------- vitesse
   {
-    id: "vitesse", titre: "Vitesse : planification et régulation", court: "Vitesse", sections: ["plan_vitesse", "regul_vitesse"],
+    id: "vitesse", titre: "Vitesse : planification et régulation", court: "Vitesse", sections: ["plan_vitesse", "estim_adh", "regul_vitesse"],
     resume: "Deux niveaux : la planification calcule la vitesse à ne pas dépasser en chaque point devant la voiture ; le régulateur PI amène la vitesse sur ce plan.",
     notions: [
       "<b>Plan de vitesse</b> : en virage, v² / R ≤ μ·(g + a·v²) donne la vitesse limite pour un rayon R, d'après l'adhérence <b>supposée</b> μ. Une passe arrière impose ensuite de pouvoir freiner à temps avant chaque limite.",
       "<b>Modèle et réalité</b> : si l'adhérence supposée dépasse l'adhérence réelle (pneus usés, piste froide, voiture plus lourde), la voiture entre trop vite dans les virages et sort de la piste. La courbe rouge doit rester au-dessus de la bleue.",
+      "<b>Estimation de l'adhérence (observateur)</b> : le pilote n'a pas de capteur d'adhérence. Il compare l'accélération latérale mesurée à celle que demande le volant (v²·tan δ / L). Tant que les pneus adhèrent, le rapport vaut environ 1. Quand ils saturent, la voiture prend moins de virage que demandé (sous-virage) : le rapport baisse, et l'accélération mesurée à cet instant <i>est</i> la limite d'adhérence. Le pilote en déduit un facteur appliqué au plan de vitesse. C'est une estimation par événement : sans saturation, rien n'est appris, et la confiance revient lentement.",
       "<b>Régulateur PI</b> : accélérateur = Kp·e + ∫Ki·e dt, avec e = vitesse prévue − vitesse mesurée. Le terme proportionnel donne la rapidité ; le terme intégral annule l'<b>erreur statique</b> (résistance de l'air, pente, vent).",
       "<b>Saturation et anti-emballement</b> : l'accélérateur est limité à [0, 1] ; l'intégrateur est borné pour ne pas « s'emballer » pendant une accélération maximale.",
     ],
     experiences: [
       "Mettez Ki à 0 : la vitesse se stabilise sous la consigne (erreur statique). Remettez 0,5.",
       "Ajoutez la rafale de face dans l'essai : combien de temps le régulateur met-il à la compenser avec Ki = 0,5 ? et avec 2 ?",
+      "Page « Perturbations » : ajoutez 15 % de perte d'adhérence, avec puis sans estimation (« Non » dans la section « Estimation de l'adhérence »). Comparez les contacts, et observez sur la figure la courbe estimée qui rejoint la courbe réelle.",
+      "Mettez « Rapidité de la baisse » à 0,05 s : l'estimation réagit plus vite mais devient bruitée. Mettez « Retour de la confiance » à 5 s : après une saturation, le pilote reprend vite ses risques. Quel compromis observez-vous ?",
+      "Dans quelles portions de la piste le pilote apprend-il l'adhérence ? Pourquoi pas en ligne droite ?",
       "Montez « Adhérence utilisée » à 1,05 : la voiture est plus rapide… tant que la piste est sèche. Ajoutez 15 % de perte d'adhérence (page « Perturbations »).",
     ],
     figures: [
@@ -283,6 +287,16 @@ export const PAGES = [
           const r1 = reel(0)[i], r2 = reel(0.6)[i];
           return `Pour un virage de ${fr(rs[i], 0)} m de rayon : le pilote vise ${fr(crois[i], 0)} km/h ; la voiture peut tenir ${fr(r1, 0)} km/h (pneus neufs), ${fr(r2, 0)} km/h (usés à 60 %).` +
             (crois[i] > r1 ? ' <b class="alerte">Le pilote surestime l\'adhérence : risque de sortie de piste.</b>' : crois[i] > r2 ? " Marge insuffisante quand les pneus s'usent." : "");
+        },
+      },
+      {
+        id: "adh-est", titre: "En course : adhérence réelle et adhérence estimée par le pilote", live: true, hauteur: 190,
+        aide: "60 dernières secondes. Rapport à l'adhérence supposée au départ (1 = ce que croit le plan). Vert : adhérence réelle (pneus, usure, perturbations). Bleu : estimation du pilote, plafonnée à 1 ; elle ne descend que lorsque les pneus saturent en virage.",
+        dessiner: ([c], { X }) => {
+          oscillo(c, X.trace(), { duree: 60, ymin: 0.5, ymax: 1.2, ylabel: "facteur d'adhérence", courbes: [
+            { cle: "adhReel", libelle: "adhérence réelle", couleur: COULEURS.vert },
+            { cle: "adhEst", libelle: "estimée par le pilote", couleur: COULEURS.bleu },
+          ] });
         },
       },
       {
@@ -497,7 +511,7 @@ export const PAGES = [
         id: "adh-live", titre: "En course : adhérence et vent subis", live: true, canvases: 2, hauteur: 170,
         aide: "60 dernières secondes : adhérence totale des pneus (usure, perturbations) et vent de face.",
         dessiner: ([c1, c2], { X }) => {
-          oscillo(c1, X.trace(), { duree: 60, ymin: 0.4, ymax: 1.1, ylabel: "adhérence relative", courbes: [{ cle: "gripTotal", libelle: "adhérence (1 = pneus neufs, piste sèche)", couleur: COULEURS.vert }] });
+          oscillo(c1, X.trace(), { duree: 60, ymin: 0.4, ymax: 1.1, ylabel: "adhérence relative", courbes: [{ cle: "gripTotal", libelle: "adhérence (1 = pneus neufs, piste sèche)", couleur: COULEURS.vert }, { cle: "adhEst", libelle: "adhérence estimée par le pilote (page « Vitesse »)", couleur: COULEURS.bleu }] });
           oscillo(c2, X.trace(), { duree: 60, ylabel: "m/s", courbes: [{ cle: "vent", libelle: "vent de face (+) ou arrière (−)", couleur: COULEURS.violet }] });
         },
       },

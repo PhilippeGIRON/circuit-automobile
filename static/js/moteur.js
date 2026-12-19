@@ -145,6 +145,33 @@ export function decelerationDispo(v, k, P, prudence, T) {
   return a + trainee;
 }
 
+// Estimation de l'adhérence : composant du pilote qui corrige l'adhérence supposée d'après ce que la voiture subit.
+// Capteurs : accéléromètre latéral (accLat, m/s²), angle des roues avant (delta), vitesse. Principe : si les pneus adhèrent, la voiture prend la
+// courbure demandée par le volant (accélération latérale ≈ v²·tan(δ)/L). Quand les pneus avant saturent, elle en prend moins (sous-virage) : le
+// rapport q = accélération mesurée / accélération demandée tombe sous un seuil. L'accélération mesurée à cet instant est alors la limite
+// d'adhérence : on en déduit le coefficient observé, comparé à l'adhérence supposée. Tant qu'aucune saturation n'est vue, la confiance revient
+// lentement (on n'a aucune preuve que la limite ait changé). E.adh est un facteur (≤ 1) appliqué à l'adhérence supposée du plan de vitesse.
+export function estimerAdherence(P, E, mes) {
+  if (E.adh === undefined) E.adh = 1;
+  if (P.adh_est_actif !== "oui") { E.adh = 1; return 1; }
+  const dt = mes.dt, v = mes.v;
+  const demande = v * v * Math.abs(Math.tan(mes.delta ?? 0)) / CONSTANTES.empattement;
+  const mesuree = Math.abs(mes.accLat ?? 0);
+  const capSupposee = P.mu_sup * (mes.rapportGomme ?? 1) * (G + P.appui_sup * v * v);     // adhérence supposée, gomme connue du pilote comprise
+  let sature = false;
+  if (v > 12 && demande > 5 && mesuree > P.adh_est_usage * capSupposee) {
+    const q = mesuree / demande;
+    if (q < P.adh_est_seuil) {
+      sature = true;
+      const observe = Math.max(P.adh_est_min, Math.min(1, mesuree / capSupposee));
+      E.adh += (observe - E.adh) * Math.min(1, dt / P.adh_est_tau_bas);
+    }
+  }
+  if (!sature) E.adh += (1 - E.adh) * Math.min(1, dt / P.adh_est_tau_haut);
+  E.adh = Math.max(P.adh_est_min, Math.min(1, E.adh));
+  return E.adh;
+}
+
 // Régulateur de vitesse PI sur la voie « accélérateur » : écart de vitesse e = consigne − mesure (m/s) -> accélérateur, frein.
 // E.integrale est l'état de l'intégrateur (borné à [0, 1] : anti-emballement).
 export function commandeVitesse(P, E, e, dt) {
@@ -261,7 +288,8 @@ export function decider(cap, mes, P, E) {
   const N = pts.length;
   const vmaxP = P.vmax * KMH;
   // prudence effective selon les règles de tactique (calculée par la course, lue dans mes)
-  const prud = mes.prudence;
+  estimerAdherence(P, E, mes);
+  const prud = mes.prudence * E.adh;                    // prudence de la course, corrigée par l'adhérence estimée
 
   // Milieu de piste et courbure estimée en chaque point
   const { cx, cy, kap } = milieuEtCourbure(pts, P.cap_lissage);
@@ -348,7 +376,7 @@ export function decider(cap, mes, P, E) {
   const pointVise = mpcInfo.chemin[Math.min(mpcInfo.chemin.length - 1, 7)] || [0, 0];       // point de la trajectoire prédite, pour l'affichage
 
   // Cercle d'adhérence : ce que le volant demande latéralement n'est plus disponible pour accélérer (pas de pleins gaz tant que la voiture est braquée)
-  const demLat = Math.min(1, Math.abs(v * v * Math.tan(volant) / CONSTANTES.empattement) / (P.mu_sup * G));
+  const demLat = Math.min(1, Math.abs(v * v * Math.tan(volant) / CONSTANTES.empattement) / (P.mu_sup * E.adh * G));
   gaz *= Math.sqrt(1 - demLat * demLat);
 
   return { volant, gaz, frein, vref, besoin, plan: { vperm, vlim, kap }, visee: { x: pointVise[0], y: pointVise[1] }, mpc: mpcInfo };
@@ -540,7 +568,7 @@ const PERIODE_PILOTE = 0.04;     // le pilote décide à 25 Hz
 const PERIODE_TRACE = 0.05;      // la trace (oscilloscope) garde 20 points par seconde
 
 // Signaux enregistrés pour les oscilloscopes (une fenêtre glissante de 150 s)
-export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "prudence", "vent", "regime"];
+export const SIGNAUX = ["t", "s", "v", "vref", "gaz", "frein", "volant", "delta", "d", "accLat", "accLong", "tempFrein", "usurePneu", "gripTotal", "adhEst", "adhReel", "prudence", "vent", "regime"];
 export class Trace {
   constructor(capacite = 3000) {
     this.cap = capacite; this.n = 0;
@@ -766,7 +794,7 @@ export class Course {
         };
         if (e.arretPhase === "sortie" && v.s < L / 2) stands.distLigne = -v.s;
         const mes = {
-          v: v.v, delta: v.delta, ddelta: v.ddelta, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
+          v: v.v, delta: v.delta, ddelta: v.ddelta, accLat: v.accLat, rapportGomme: GOMMES[v.pneu].mu / GOMMES.moyen.mu, dt: PERIODE_PILOTE, prudence: prud, tempFrein: v.tempFrein, usurePneu: v.usurePneu, usureFrein: v.usureFrein,
           stands, voisines: mesurerVoisines(v.piste, v, this.voitures),
         };
         // perte de données : le capteur ne répond pas, le pilote garde sa dernière commande
@@ -799,7 +827,7 @@ export class Course {
         const e = this.etats[i];
         this.traces[i].pousser({
           t: this.t, s: v.s, v: v.v, vref: e.vref, gaz: v.gaz, frein: v.frein, volant: e.commande.volant, delta: v.delta, d: v.d,
-          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal,
+          accLat: v.accLat, accLong: v.accLong, tempFrein: v.tempFrein, usurePneu: v.usurePneu, gripTotal: v.gripTotal, adhEst: v.E.adh ?? 1, adhReel: GOMMES.moyen.mu * v.gripTotal / v.P.mu_sup,
           prudence: e.prudence, vent: v.milieu.vent, regime: v.regime,
         });
       });
